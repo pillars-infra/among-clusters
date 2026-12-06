@@ -382,6 +382,9 @@ func (s *KubernetesSovereignStore) SyncAdvertisements(ctx context.Context, tenan
 	}
 	seen := map[string]struct{}{}
 	policyCounts := map[string]int64{}
+	policies := map[string]*unstructured.Unstructured{}
+	peers := map[string]*unstructured.Unstructured{}
+	var readyPeers *unstructured.UnstructuredList
 	for _, service := range services {
 		policyCounts[service.PolicyRef]++
 	}
@@ -395,9 +398,14 @@ func (s *KubernetesSovereignStore) SyncAdvertisements(ctx context.Context, tenan
 		if err := model.ValidatePublicIngress(service.PublicIngress); err != nil {
 			return err
 		}
-		policy, getErr := s.Dynamic.Resource(schema.GroupVersionResource{Group: "peering.re8ch.com", Version: "v1alpha1", Resource: "peerpolicies"}).Namespace(tenant).Get(ctx, service.PolicyRef, metav1.GetOptions{})
-		if getErr != nil {
-			return fmt.Errorf("policy %s unavailable: %w", service.PolicyRef, getErr)
+		policy := policies[service.PolicyRef]
+		if policy == nil {
+			var getErr error
+			policy, getErr = s.Dynamic.Resource(schema.GroupVersionResource{Group: "peering.re8ch.com", Version: "v1alpha1", Resource: "peerpolicies"}).Namespace(tenant).Get(ctx, service.PolicyRef, metav1.GetOptions{})
+			if getErr != nil {
+				return fmt.Errorf("policy %s unavailable: %w", service.PolicyRef, getErr)
+			}
+			policies[service.PolicyRef] = policy
 		}
 		classes := stringSlice(policy.Object, "spec", "serviceClasses")
 		protocols := stringSlice(policy.Object, "spec", "protocols")
@@ -414,10 +422,14 @@ func (s *KubernetesSovereignStore) SyncAdvertisements(ctx context.Context, tenan
 			if !matchAllReady {
 				return fmt.Errorf("policy %s does not allow all Ready peers", service.PolicyRef)
 			}
-			peerList, listErr := s.Dynamic.Resource(peersGVR).Namespace(tenant).List(ctx, metav1.ListOptions{})
-			if listErr != nil {
-				return listErr
+			if readyPeers == nil {
+				var listErr error
+				readyPeers, listErr = s.Dynamic.Resource(peersGVR).Namespace(tenant).List(ctx, metav1.ListOptions{})
+				if listErr != nil {
+					return listErr
+				}
 			}
+			peerList := readyPeers
 			targetPeers = targetPeers[:0]
 			for i := range peerList.Items {
 				peer := &peerList.Items[i]
@@ -448,9 +460,14 @@ func (s *KubernetesSovereignStore) SyncAdvertisements(ctx context.Context, tenan
 			if !matchAllReady && !containsString(selector, peerRef) {
 				return fmt.Errorf("policy %s denies peer %s", service.PolicyRef, peerRef)
 			}
-			peer, peerErr := s.Dynamic.Resource(peersGVR).Namespace(tenant).Get(ctx, peerRef, metav1.GetOptions{})
-			if peerErr != nil {
-				return peerErr
+			peer := peers[peerRef]
+			if peer == nil {
+				var peerErr error
+				peer, peerErr = s.Dynamic.Resource(peersGVR).Namespace(tenant).Get(ctx, peerRef, metav1.GetOptions{})
+				if peerErr != nil {
+					return peerErr
+				}
+				peers[peerRef] = peer
 			}
 			local, _, _ := unstructured.NestedString(peer.Object, "spec", "localIdentityRef")
 			remote, _, _ := unstructured.NestedString(peer.Object, "spec", "remoteIdentityRef")
@@ -515,6 +532,8 @@ func (s *KubernetesSovereignStore) PendingGrants(ctx context.Context, tenant, is
 		return nil, err
 	}
 	result := []model.GrantInstruction{}
+	advertisements := map[string]*unstructured.Unstructured{}
+	checked := map[string]bool{}
 	for i := range list.Items {
 		o := &list.Items[i]
 		approved, _, _ := unstructured.NestedBool(o.Object, "spec", "approved")
@@ -525,8 +544,15 @@ func (s *KubernetesSovereignStore) PendingGrants(ctx context.Context, tenant, is
 			continue
 		}
 		adRef, _, _ := unstructured.NestedString(o.Object, "spec", "advertisementRef")
-		ad, getErr := s.Dynamic.Resource(advertisementsGVR).Namespace(tenant).Get(ctx, adRef, metav1.GetOptions{})
-		if getErr != nil {
+		if !checked[adRef] {
+			checked[adRef] = true
+			ad, getErr := s.Dynamic.Resource(advertisementsGVR).Namespace(tenant).Get(ctx, adRef, metav1.GetOptions{})
+			if getErr == nil {
+				advertisements[adRef] = ad
+			}
+		}
+		ad := advertisements[adRef]
+		if ad == nil {
 			continue
 		}
 		publisher, _, _ := unstructured.NestedString(ad.Object, "spec", "publisherRef")
