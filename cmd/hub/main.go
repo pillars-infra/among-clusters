@@ -25,7 +25,15 @@ func main() {
 	cfg.Wrap(func(base http.RoundTripper) http.RoundTripper {
 		return telemetry.Transport(base, "local_kubernetes", "")
 	})
-	client, err := dynamic.NewForConfig(cfg)
+	foreground, err := kubernetesBudget(cfg, "HUB_KUBE", 40, 80)
+	if err != nil {
+		log.Fatal(err)
+	}
+	background, err := kubernetesBudget(cfg, "HUB_RECONCILE_KUBE", 10, 20)
+	if err != nil {
+		log.Fatal(err)
+	}
+	client, err := dynamic.NewForConfig(foreground)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -33,7 +41,7 @@ func main() {
 	if address == "" {
 		address = ":8080"
 	}
-	core, err := kubernetes.NewForConfig(cfg)
+	core, err := kubernetes.NewForConfig(foreground)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -44,7 +52,16 @@ func main() {
 			interval = parsed
 		}
 	}
-	go (&api.SovereignReconciler{Client: client, Core: core, ManagedAccessEnabled: api.ManagedAccessFromEnv(), Interval: interval}).Run(context.Background())
+	reconcileClient, err := dynamic.NewForConfig(background)
+	if err != nil {
+		log.Fatal(err)
+	}
+	reconcileCore, err := kubernetes.NewForConfig(background)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Kubernetes control budget qps=%g burst=%d; reconciliation qps=%g burst=%d", foreground.QPS, foreground.Burst, background.QPS, background.Burst)
+	go (&api.SovereignReconciler{Client: reconcileClient, Core: reconcileCore, ManagedAccessEnabled: api.ManagedAccessFromEnv(), Interval: interval}).Run(context.Background())
 	log.Printf("AmongClusters hub listening on %s", address)
 	go diagnostics.ServeMetrics()
 	httpServer := &http.Server{Addr: address, Handler: diagnostics.Handler(server.Handler()), ReadHeaderTimeout: 10 * time.Second}

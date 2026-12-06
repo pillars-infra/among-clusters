@@ -193,3 +193,14 @@ source, dates and coverage. Customer live API configuration is optional and abse
 configuration remains unknown; Artifact Hub/OCI availability is a separate check.
 Scalar documentation is embedded at the running API's /docs, not a claimed hosted
 public playground. Network integration consumes these immutable owner artifacts.
+
+### Hub control-plane Kubernetes budgets
+
+The Hub uses separate bounded client budgets for signed control requests and
+background reconciliation. Defaults are 40 QPS / 80 burst for control traffic and
+10 QPS / 20 burst for reconciliation. Typed and dynamic clients within each
+workload share its budget. Operators may set `HUB_KUBE_QPS`, `HUB_KUBE_BURST`,
+`HUB_RECONCILE_KUBE_QPS`, and `HUB_RECONCILE_KUBE_BURST`; QPS is bounded to 1–200
+and burst to 1–400. Invalid settings stop startup. Shared policy, peer and
+advertisement reads are reused only within one request; subsequent requests
+re-read authority so revocation is not hidden by a process-wide cache.
