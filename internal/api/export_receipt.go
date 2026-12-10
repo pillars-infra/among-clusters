@@ -21,6 +21,7 @@ func exportedIdentity(owner model.IdentityRegistration, service model.Advertised
 // No caller-provided '*' reaches the gateway as a dynamic approval.
 func (s *KubernetesSovereignStore) ApprovedExports(ctx context.Context, owner model.IdentityRegistration, services []model.AdvertisedService, published time.Time, generation uint64) ([]model.ApprovedServiceExport, error) {
 	result := []model.ApprovedServiceExport{}
+	peersByRef := map[string]*unstructured.Unstructured{}
 	for _, service := range services {
 		ad, err := s.Dynamic.Resource(advertisementsGVR).Namespace(owner.Tenant).Get(ctx, advertisementName(owner.ClusterID, service), metav1.GetOptions{})
 		if err != nil {
@@ -43,9 +44,14 @@ func (s *KubernetesSovereignStore) ApprovedExports(ctx context.Context, owner mo
 			if peerRef == "" || peerRef == "*" || containsString(peers, peerRef) {
 				return nil, errors.New("invalid approved peer scope")
 			}
-			peer, err := s.Dynamic.Resource(peersGVR).Namespace(owner.Tenant).Get(ctx, peerRef, metav1.GetOptions{})
-			if err != nil {
-				return nil, err
+			peer := peersByRef[peerRef]
+			if peer == nil {
+				var err error
+				peer, err = s.Dynamic.Resource(peersGVR).Namespace(owner.Tenant).Get(ctx, peerRef, metav1.GetOptions{})
+				if err != nil {
+					return nil, err
+				}
+				peersByRef[peerRef] = peer
 			}
 			suspended, _, _ := unstructured.NestedBool(peer.Object, "spec", "suspended")
 			state, _, _ := unstructured.NestedString(peer.Object, "status", "state")

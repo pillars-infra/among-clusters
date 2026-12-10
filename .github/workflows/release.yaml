@@ -42,13 +42,19 @@ jobs:
       - uses: azure/setup-helm@v4
       - uses: oras-project/setup-oras@v1
       - name: Package and publish four OCI charts
+        env:
+          RELEASE_IMAGE: ${{ steps.registry.outputs.image }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           version=${GITHUB_REF_NAME#v}
+          python3 scripts/pin-release-image.py --image "$RELEASE_IMAGE" --digest "$RELEASE_IMAGE_DIGEST"
           helm registry login ghcr.io -u "${{ github.actor }}" -p "${{ github.token }}"
           helm dependency build charts/among-clusters
           mkdir -p dist
           for chart in among-clusters-hub among-clusters-agent among-clusters-headlamp among-clusters; do
             helm package charts/$chart --destination dist
+            python3 scripts/pin-release-image.py --image "$RELEASE_IMAGE" --digest "$RELEASE_IMAGE_DIGEST" \
+              --verify-archive "dist/$chart-$version.tgz"
             for attempt in 1 2 3; do
               if helm push "dist/$chart-$version.tgz" oci://${{ steps.registry.outputs.charts }}; then
                 break
