@@ -17,6 +17,34 @@
     }
   ],
   "paths": {
+    "/v1/diagnostics": {
+      "get": {
+        "operationId": "apiDiagnostics",
+        "x-implementation-status": "implemented",
+        "summary": "Operator: last 128 API events or one process counter, reset on restart. Excludes diagnostics and unauthorized responses.",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "requests_total",
+                "server_errors_total"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "API process scope and selected data"
+          },
+          "400": {
+            "description": "Invalid selector"
+          }
+        }
+      }
+    },
     "/v1/status": {
       "get": {
         "summary": "Get status",

@@ -260,6 +260,13 @@ fn projection(kind: &str, v: &Value) -> Value {
     }
     out
 }
+mod diagnostics;
+
+async fn diagnostics_read(
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
+) -> axum::response::Response {
+    axum::response::IntoResponse::into_response(diagnostics::snapshot(q.as_deref()))
+}
 async fn status(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let mut targets = vec![];
     for (kind, name) in app.targets() {
@@ -565,6 +572,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/v1/plans", post(plan))
         .route("/v1/operations", post(execute))
         .route("/v1/operations/{id}", get(operation))
+        .route_layer(axum::middleware::from_fn(diagnostics::observe))
+        .route("/v1/diagnostics", get(diagnostics_read))
         .route_layer(middleware::from_fn_with_state(app.clone(), authenticate));
     let router = Router::new()
         .merge(protected)

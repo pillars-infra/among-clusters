@@ -1,6 +1,7 @@
 {
   "contractOperations": [
     "GET /v1/status",
+    "GET /v1/diagnostics",
     "POST /v1/plans",
     "POST /v1/operations",
     "GET /v1/operations/{id}",
@@ -8,6 +9,7 @@
   ],
   "implementedOperations": [
     "GET /v1/status",
+    "GET /v1/diagnostics",
     "POST /v1/plans",
     "POST /v1/operations",
     "GET /v1/operations/{id}",
