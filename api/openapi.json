@@ -41,6 +41,9 @@
           },
           "400": {
             "description": "Invalid selector"
+          },
+          "401": {
+            "description": "Product authentication required"
           }
         }
       }
