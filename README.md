@@ -9,6 +9,20 @@ signed identities, trust bundles, gateway endpoints and explicit service
 advertisements; it does not receive Kubernetes credentials and is not in the
 default application data path.
 
+## Upgrade an existing Agent with Helm 4
+
+Use the packaged `upgrade-agent.sh` for the first upgrade from 0.3.37.
+Pass the installed release name, its namespace, the downloaded 0.3.39
+Agent or umbrella archive, and your reviewed values file in that order.
+Keep the previous chart and values available for rollback. Upgrade the Hub first.
+
+The old Deployment has a default rollingUpdate field. Helm 4 server-side
+apply can retain it and Kubernetes then rejects Recreate. The helper uses
+client-side patching for this transition, preserving the single-writer
+strategy. Expect a brief Agent restart. A failed download must stop the
+upgrade before invoking the helper. Verify the selected image is available
+to the target runtime before proceeding.
+
 ## Trust model
 
 The 0.3.34 release carries per-Service public ingress endpoints and accepted
