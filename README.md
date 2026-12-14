@@ -1,5 +1,7 @@
 # AmongClusters
 
+**English** · [简体中文](README.zh-CN.md)
+
 **Mesh clusters you don't control.**
 
 **[Website](https://amocls.org)** · [Docs](https://amocls.org/wiki/) · [Wiki](https://github.com/pillars-infra/among-clusters/wiki) · [Discussions](https://github.com/pillars-infra/among-clusters/discussions) · [Releases](https://github.com/pillars-infra/among-clusters/releases)
