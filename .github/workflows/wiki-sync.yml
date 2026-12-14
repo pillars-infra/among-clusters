@@ -1,0 +1,66 @@
+name: wiki-sync
+# wiki/ is the reviewed source of the GitHub Wiki. Every push to main mirrors it
+# into <repo>.wiki.git, so Wiki pages change through pull requests and the
+# product site (which renders the Wiki at build time) picks them up.
+on:
+  push:
+    branches: [main]
+    paths: ['wiki/**', '.github/workflows/wiki-sync.yml']
+  pull_request:
+    paths: ['wiki/**', '.github/workflows/wiki-sync.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: {persist-credentials: false}
+      - name: Validate Wiki source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s wiki/Home.md
+          # Every internal page link resolves to a page in wiki/.
+          missing=0
+          pages=$(find wiki -maxdepth 1 -name '*.md' ! -name README.md | sort)
+          while IFS= read -r target; do
+            page="${target%%#*}"
+            [ -z "$page" ] && continue
+            if [ ! -f "wiki/${page}.md" ]; then echo "::error::broken Wiki link: ${target}"; missing=1; fi
+          done < <(grep -ohE '\]\([A-Za-z0-9][A-Za-z0-9._-]*(#[^)]*)?\)' $pages | sed -E 's/^\]\(//; s/\)$//' | grep -vE '\.(md|json|ya?ml|svg|png)$' | sort -u)
+          # Public Wiki: no private addresses or key material.
+          ! grep -nIE '(BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|\b10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b|\b192\.168\.[0-9]{1,3}\.[0-9]{1,3}\b|\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b|\b223\.159\.)' $pages
+          exit "$missing"
+  sync:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: {persist-credentials: false}
+      - name: Mirror wiki/ into the GitHub Wiki
+        env:
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --quiet --depth 1 "$remote" "$RUNNER_TEMP/wiki" 2>/dev/null; then
+            # GitHub creates the Wiki repository only after its first page is saved.
+            echo "::warning::The Wiki of ${GITHUB_REPOSITORY} is not initialised yet; the product site renders wiki/ from this repository until it is."
+            echo "Wiki not initialised; nothing mirrored." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          rsync -a --delete --exclude .git --exclude README.md wiki/ "$RUNNER_TEMP/wiki/"
+          cd "$RUNNER_TEMP/wiki"
+          git add -A
+          if git diff --cached --quiet; then echo "Wiki already current." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Sync Wiki from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push --quiet origin HEAD
+          git diff --stat HEAD~1 HEAD >> "$GITHUB_STEP_SUMMARY"
