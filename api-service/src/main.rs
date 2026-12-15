@@ -260,6 +260,7 @@ fn projection(kind: &str, v: &Value) -> Value {
     }
     out
 }
+mod evidence;
 async fn status(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let mut targets = vec![];
     for (kind, name) in app.targets() {
@@ -560,6 +561,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         gate: tokio::sync::Mutex::new(()),
     });
     let protected = Router::new()
+        .route("/v1/verification/imports/{name}", get(evidence::verify))
         .route("/v1/status", get(status))
         .route("/v1/resources/{kind}", get(resources))
         .route("/v1/plans", post(plan))

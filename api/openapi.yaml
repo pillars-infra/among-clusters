@@ -11,6 +11,38 @@ servers:
 security:
 - bearerAuth: []
 paths:
+  /v1/verification/imports/{name}:
+    get:
+      operationId: verifyImport
+      x-implementation-status: implemented
+      summary: Check a bound import health response with X-Among-Service matching its
+        UID. Session and grants are separate.
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
+      responses:
+        '200':
+          description: Observation only
+        '400':
+          description: Invalid name
+        '401':
+          description: Authentication required
+        '403':
+          description: Forbidden
+        '404':
+          description: Not configured
+        '409':
+          description: Stale binding
+        '422':
+          description: Invalid state
+        '502':
+          description: Invalid response
+        '503':
+          description: Unavailable
   /v1/status:
     get:
       summary: Get status
@@ -240,7 +272,7 @@ components:
             const: export.set
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters:
             type: object
             additionalProperties: false
@@ -263,7 +295,7 @@ components:
             const: peer.suspend
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters: &id002
             type: object
             additionalProperties: false
@@ -278,7 +310,7 @@ components:
             const: peer.resume
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters: *id002
       - type: object
         required:
@@ -291,7 +323,7 @@ components:
             const: policy.quota.set
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters:
             type: object
             additionalProperties: false
@@ -365,7 +397,7 @@ components:
             const: export.set
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters:
             type: object
             additionalProperties: false
@@ -388,7 +420,7 @@ components:
             const: peer.suspend
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters: &id003
             type: object
             additionalProperties: false
@@ -403,7 +435,7 @@ components:
             const: peer.resume
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters: *id003
       - type: object
         required:
@@ -416,7 +448,7 @@ components:
             const: policy.quota.set
           target:
             type: string
-            pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
+            pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])
           parameters:
             type: object
             additionalProperties: false
