@@ -1163,6 +1163,50 @@
               "string",
               "null"
             ]
+          },
+          "direction": {
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "description": "Local service request direction, independent of tunnel initiation."
+          },
+          "verification": {
+            "const": "not_run",
+            "description": "Declarations do not prove authorization or connectivity."
+          },
+          "targetPeers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "peerRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "advertisementRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localServiceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "description": "Domain identity/state projection; never raw Kubernetes spec or Secret/private identity material."

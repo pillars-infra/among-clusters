@@ -254,6 +254,21 @@ fn projection(kind: &str, v: &Value) -> Value {
                 .as_str()
                 .and_then(|v| v.parse::<u64>().ok()));
         }
+        "imports" => {
+            out["direction"] = json!("outbound");
+            out["peerRef"] = json!(v["spec"]["peerRef"].as_str());
+            out["advertisementRef"] = json!(v["spec"]["advertisementRef"].as_str());
+            out["localServiceName"] = json!(v["spec"]["localServiceName"].as_str());
+            out["verification"] = json!("not_run");
+        }
+        "exports" => {
+            out["direction"] = json!("inbound");
+            out["protocol"] = json!(v["spec"]["protocol"].as_str());
+            out["targetPeers"] = json!(v["spec"]["targetPeers"]
+                .as_array()
+                .map(|peers| peers.iter().filter_map(Value::as_str).collect::<Vec<_>>()));
+            out["verification"] = json!("not_run");
+        }
         "peers" => out["suspended"] = v["spec"]["suspended"].clone(),
         "policies" => out["maxAdvertisements"] = v["spec"]["maxAdvertisements"].clone(),
         _ => (),
@@ -615,5 +630,21 @@ mod tests {
             &json!({"x":"a".repeat(2048)}),
             1024
         ));
+    }
+}
+
+#[test]
+fn discovery_keeps_intent_separate_from_verified_access() {
+    let obj = json!({"spec":{"protocol":"https","targetPeers":["partner"],"peerRef":"consumer","advertisementRef":"catalog","localServiceName":"shop","publicIngress":{"endpoints":["private"]}},"status":{"state":"Active"}});
+    let import = projection("imports", &obj);
+    let export = projection("exports", &obj);
+    assert_eq!(import["direction"], "outbound");
+    assert_eq!(import["advertisementRef"], "catalog");
+    assert_eq!(export["direction"], "inbound");
+    assert_eq!(export["targetPeers"], json!(["partner"]));
+    assert_eq!(export["protocol"], "https");
+    for view in [import, export] {
+        assert_eq!(view["verification"], "not_run");
+        assert!(!view.to_string().contains("private"));
     }
 }
