@@ -222,3 +222,21 @@ workload share its budget. Operators may set `HUB_KUBE_QPS`, `HUB_KUBE_BURST`,
 and burst to 1–400. Invalid settings stop startup. Shared policy, peer and
 advertisement reads are reused only within one request; subsequent requests
 re-read authority so revocation is not hidden by a process-wide cache.
+
+### UDP request and reply
+
+Upgrade the Hub CRDs, Gateway and Agent on both sides before opting in.
+Advertise a UDP ClusterIP Service with the existing signed contract, protocol
+`udp`, and an explicit port name on multi-port Services. Permit the service
+class, protocol, port and peers in PeerPolicy. Scope gateway.exportEgress
+to the approved destination and UDP port. On the consumer use a ClusterIP
+gateway Service, a restricted importsAllowedFrom selector and an import with
+`protocol: udp`, `sessionOnly: true`, matching listen and port, expectedSPIFFEID,
+serviceIdentity and no endpoint. No extra public listener is required.
+
+Each nonempty request opens one authenticated QUIC stream to a leased
+service identity. The client cannot specify the target. Only the first
+reply is returned. The limit is 65,507 bytes per datagram, three seconds
+and 32 outstanding exchanges per listener. Expiry, revocation, missing
+sessions and saturation drop requests. This does not preserve source ports,
+support streaming UDP or tunnel IP traffic.

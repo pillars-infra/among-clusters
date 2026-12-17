@@ -23,6 +23,7 @@ import (
 
 type exportRoute = model.ExportRoute
 type importRoute struct {
+	Protocol         string `json:"protocol,omitempty"`
 	Listen           string `json:"listen"`
 	Endpoint         string `json:"endpoint"`
 	ServiceIdentity  string `json:"serviceIdentity"`
@@ -136,7 +137,7 @@ func main() {
 	}
 	routes := map[string]exportRoute{}
 	for _, route := range exports {
-		if route.ServiceIdentity == "" || route.Target == "" {
+		if route.ServiceIdentity == "" || route.Target == "" || strings.HasPrefix(route.ServiceIdentity, model.UDPRoutePrefix) {
 			log.Fatal("invalid export route")
 		}
 		routes[route.ServiceIdentity] = route
@@ -154,7 +155,24 @@ func main() {
 	}
 	for _, route := range imports {
 		route := route
-		go serveImport(ctx, cert, roots, registry, route)
+		switch route.Protocol {
+		case "", "tcp":
+			if strings.HasPrefix(route.ServiceIdentity, model.UDPRoutePrefix) {
+				log.Fatal("reserved UDP route prefix")
+			}
+			go serveImport(ctx, cert, roots, registry, route)
+		case "udp":
+			if !route.SessionOnly || route.Endpoint != "" || route.ExpectedSPIFFEID == "" || !strings.HasPrefix(route.ServiceIdentity, "spiffe://") {
+				log.Fatal("UDP requires an explicit session-only SPIFFE service and peer")
+			}
+			listener, err := net.ListenPacket("udp", route.Listen)
+			if err != nil {
+				log.Fatal(err)
+			}
+			go serveDatagrams(ctx, listener, registry, route)
+		default:
+			log.Fatal("unsupported import protocol")
+		}
 	}
 	<-ctx.Done()
 }
@@ -375,6 +393,15 @@ func handleExport(stream readWriteCloser, routes map[string]exportRoute, peerIde
 	}
 	if !routeAllowsIdentity(route, peerIdentities, peerIdentity) {
 		log.Printf("export request from %s rejected: service identity %s is outside target peers", peerIdentity, route.ServiceIdentity)
+		return
+	}
+	if strings.HasPrefix(string(identity), model.UDPRoutePrefix) {
+		if s, ok := stream.(*quic.Stream); ok {
+			replyDatagram(s, route, func() bool {
+				current, ok := dynamicExports.lookup(env("EXPORTS_FILE", "/routes/exports.json"), routes, string(identity), time.Now())
+				return ok && current.AcceptedGeneration == route.AcceptedGeneration && current.UDPTarget == route.UDPTarget && routeAllowsIdentity(current, peerIdentities, peerIdentity)
+			})
+		}
 		return
 	}
 	upstream, err := net.DialTimeout("tcp", route.Target, 5*time.Second)

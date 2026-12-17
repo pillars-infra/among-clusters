@@ -292,7 +292,14 @@ func (a *agent) advertisedServices(ctx context.Context) ([]model.AdvertisedServi
 				break
 			}
 		}
-		if selected == nil {
+		if selected == nil || (portName != "" && selected.Name != portName) {
+			continue
+		}
+		if protocolName == "udp" {
+			if selected.Protocol != corev1.ProtocolUDP || net.ParseIP(service.Spec.ClusterIP) == nil || service.Spec.Type == corev1.ServiceTypeExternalName {
+				continue
+			}
+		} else if selected.Protocol != corev1.ProtocolTCP && selected.Protocol != "" {
 			continue
 		}
 		ttl, parseErr := strconv.ParseInt(annotations["peering.re8ch.com/ttl-seconds"], 10, 64)
@@ -402,8 +409,14 @@ func (a *agent) writeGatewayRoutes(ctx context.Context, services []model.Adverti
 		if len(approvedPeers[identity]) == 0 {
 			return errors.New("missing hub-approved peer scope")
 		}
+		udpTarget := ""
+		peers := approvedPeers[identity]
+		if service.Protocol == "udp" {
+			identity = model.UDPRoutePrefix + identity
+			udpTarget, target = target, ""
+		}
 		identities[identity] = true
-		routes = append(routes, model.ExportRoute{ServiceIdentity: identity, Target: target, TargetPeers: approvedPeers[identity], LeaseRequired: true, ExpiresAt: expires.UTC().Format(time.RFC3339Nano), AcceptedGeneration: acceptedGeneration})
+		routes = append(routes, model.ExportRoute{ServiceIdentity: identity, UDPTarget: udpTarget, Target: target, TargetPeers: peers, LeaseRequired: true, ExpiresAt: expires.UTC().Format(time.RFC3339Nano), AcceptedGeneration: acceptedGeneration})
 	}
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "among-clusters-service-routes", Namespace: a.namespace, Labels: map[string]string{"app.kubernetes.io/managed-by": "among-clusters"}}}
 	current, err := a.client.CoreV1().ConfigMaps(a.namespace).Get(ctx, desired.Name, metav1.GetOptions{})

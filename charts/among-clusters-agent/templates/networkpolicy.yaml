@@ -45,7 +45,7 @@ spec:
         {{- toYaml .Values.gateway.importsAllowedFrom | nindent 8 }}
       ports:
         {{- range .Values.gateway.imports }}
-        - {protocol: TCP, port: {{ .port }}}
+        - {protocol: {{ default "tcp" .protocol | upper }}, port: {{ .port }}}
         {{- end }}
     {{- end }}
   egress:
