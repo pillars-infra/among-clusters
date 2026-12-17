@@ -551,6 +551,15 @@ components:
           type:
           - string
           - 'null'
+        generation: {type: integer, minimum: 0}
+        observedGeneration: {type: integer, minimum: 0}
+        lastObservedAt: {type: string, format: date-time}
+        lastHandshakeAt:
+          type: string
+          format: date-time
+          description: Reported attempt time. Does not prove a successful session or consumer call.
+        latencyMillis: {type: integer, minimum: 0}
+        reason: {type: string}
       description: Domain identity/state projection; never raw Kubernetes spec or
         Secret/private identity material.
     ResourceList:

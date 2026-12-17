@@ -1032,7 +1032,7 @@
           },
           "expiresAt": {
             "type": "integer",
-            "description": "Unix epoch seconds; default 120-second preview TTL, configurable 1\u2013300 seconds."
+            "description": "Unix epoch seconds; default 120-second preview TTL, configurable 1–300 seconds."
           }
         }
       },
@@ -1163,6 +1163,30 @@
               "string",
               "null"
             ]
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observedGeneration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastObservedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastHandshakeAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Reported attempt time. Does not prove a successful session or consumer call."
+          },
+          "latencyMillis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
           }
         },
         "description": "Domain identity/state projection; never raw Kubernetes spec or Secret/private identity material."

@@ -254,6 +254,22 @@ fn projection(kind: &str, v: &Value) -> Value {
                 .as_str()
                 .and_then(|v| v.parse::<u64>().ok()));
         }
+        "links" => {
+            let status = &v["status"];
+            if let Some(generation) = v["metadata"]["generation"].as_u64() {
+                out["generation"] = json!(generation);
+            }
+            for key in ["lastObservedAt", "lastHandshakeAt", "reason"] {
+                if let Some(value) = status[key].as_str() {
+                    out[key] = json!(value);
+                }
+            }
+            for key in ["latencyMillis", "observedGeneration"] {
+                if let Some(value) = status[key].as_u64() {
+                    out[key] = json!(value);
+                }
+            }
+        }
         "peers" => out["suspended"] = v["spec"]["suspended"].clone(),
         "policies" => out["maxAdvertisements"] = v["spec"]["maxAdvertisements"].clone(),
         _ => (),
@@ -616,4 +632,20 @@ mod tests {
             1024
         ));
     }
+}
+
+#[test]
+fn link_observation_is_not_consumer_verification() {
+    let link = json!({"metadata":{"generation":4},"spec":{"sessionIdentity":"private"},
+        "status":{"state":"Disconnected","reason":"Revoked","observedGeneration":3,
+        "lastObservedAt":"2026-01-01T00:00:00Z","latencyMillis":0}});
+    let out = projection("links", &link);
+    assert_eq!(out["generation"], 4);
+    assert_eq!(out["observedGeneration"], 3);
+    assert_eq!(out["reason"], "Revoked");
+    assert_eq!(out["latencyMillis"], 0);
+    assert!(out.get("lastHandshakeAt").is_none());
+    assert!(out.get("verification").is_none());
+    assert!(!out.to_string().contains("private"));
+    assert!(projection("peers", &link).get("lastObservedAt").is_none());
 }
