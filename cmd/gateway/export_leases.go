@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/re8ch/among-clusters/internal/model"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,7 +20,19 @@ type exportRouteCache struct {
 var dynamicExports = &exportRouteCache{}
 
 func exportUsable(route exportRoute, now time.Time) bool {
-	if route.Revoked || route.Target == "" {
+	if route.Revoked {
+		return false
+	}
+	if strings.HasPrefix(route.ServiceIdentity, model.UDPRoutePrefix) {
+		if !route.LeaseRequired || route.AcceptedGeneration == 0 || route.UDPTarget == "" || route.Target != "" {
+			return false
+		}
+		for _, peer := range route.TargetPeers {
+			if peer == "*" {
+				return false
+			}
+		}
+	} else if route.Target == "" || route.UDPTarget != "" {
 		return false
 	}
 	if !route.LeaseRequired {

@@ -111,3 +111,46 @@ func TestDynamicWildcardUsesHubSubsetAndRejectsMissingOrExpandedApprovals(t *tes
 		t.Fatal("unrequested peer accepted")
 	}
 }
+
+func TestDatagramServiceRequiresMatchingPortAndUsesSeparateLease(t *testing.T) {
+	ctx := t.Context()
+	a := leaseAgent(t, "")
+	api := a.client.CoreV1().Services("apps")
+	svc, err := api.Get(ctx, "canary", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Annotations["peering.re8ch.com/protocol"] = "udp"
+	for _, protocol := range []corev1.Protocol{corev1.ProtocolTCP, corev1.ProtocolUDP} {
+		svc.Spec.Ports[0].Protocol = protocol
+		svc, err = api.Update(ctx, svc, metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		services, err := a.advertisedServices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if protocol == corev1.ProtocolTCP {
+			if len(services) != 0 {
+				t.Fatal("TCP port exported as UDP")
+			}
+			continue
+		}
+		id := "spiffe://provider.example/ns/apps/service/canary"
+		if err := a.writeGatewayRoutes(ctx, services, time.Now(), 1, map[string][]string{id: {"provider-consumer"}}); err != nil {
+			t.Fatal(err)
+		}
+		cm, err := a.client.CoreV1().ConfigMaps("agent").Get(ctx, "among-clusters-service-routes", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var routes []model.ExportRoute
+		if err := json.Unmarshal([]byte(cm.Data["exports.json"]), &routes); err != nil {
+			t.Fatal(err)
+		}
+		if len(routes) != 1 || routes[0].ServiceIdentity != model.UDPRoutePrefix+id || routes[0].UDPTarget != "192.0.2.10:8080" || routes[0].Target != "" {
+			t.Fatalf("unsafe datagram lease: %+v", routes)
+		}
+	}
+}

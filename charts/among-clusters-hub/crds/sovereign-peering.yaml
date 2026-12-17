@@ -132,7 +132,7 @@ spec:
                     matchNames: {type: array, items: {type: string}}
                     matchAllReady: {type: boolean, default: false}
                 serviceClasses: {type: array, items: {type: string}}
-                protocols: {type: array, items: {type: string, enum: [http, https, tcp, tls, kubernetes-api]}}
+                protocols: {type: array, items: {type: string, enum: [http, https, tcp, udp, tls, kubernetes-api]}}
                 ports: {type: array, items: {type: integer, minimum: 1, maximum: 65535}}
                 directions: {type: array, items: {type: string, enum: [import, export]}}
                 maxAdvertisements: {type: integer, minimum: 0, default: 100}
@@ -160,7 +160,7 @@ spec:
                 publisherRef: {type: string}
                 serviceIdentity: {type: string, pattern: '^spiffe://'}
                 serviceClass: {type: string}
-                protocol: {type: string, enum: [http, https, tcp, tls, kubernetes-api]}
+                protocol: {type: string, enum: [http, https, tcp, udp, tls, kubernetes-api]}
                 port: {type: integer, minimum: 1, maximum: 65535}
                 localServiceRef:
                   type: object

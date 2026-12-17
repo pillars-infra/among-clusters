@@ -2,9 +2,13 @@ package model
 
 import "time"
 
+// UDPRoutePrefix separates datagram leases from stream routes for the same Service.
+const UDPRoutePrefix = "udp-v1:"
+
 // ExportRoute preserves explicit legacy static routes; dynamically renewed routes
 // additionally carry a hub-accepted lease. Revoked entries are scoped tombstones.
 type ExportRoute struct {
+	UDPTarget          string   `json:"udpTarget,omitempty"`
 	ServiceIdentity    string   `json:"serviceIdentity"`
 	Target             string   `json:"target,omitempty"`
 	TargetPeers        []string `json:"targetPeers,omitempty"`

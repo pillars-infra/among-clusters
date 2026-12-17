@@ -76,6 +76,13 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: among-clusters-gateway}
+{{- range .Values.gateway.imports }}
+{{- if eq (default "tcp" .protocol) "udp" }}
+{{- if or (ne $.Values.gateway.service.type "ClusterIP") (not .sessionOnly) .endpoint (not .name) (not .port) (ne .listen (printf ":%d" (int .port))) }}
+{{- fail "UDP imports require ClusterIP, sessionOnly, no endpoint and a named port with listen=:port" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if and (or .Values.gateway.listener.enabled (gt (len .Values.gateway.imports) 0) (gt (len .Values.gateway.sessions) 0)) (not .Values.gateway.peerBundleSecret) }}{{ fail "gateway.peerBundleSecret is required for listener, imports, or sessions" }}{{- end }}
 spec:
   {{- if gt (int .Values.gateway.listener.hostPort) 0 }}
@@ -113,7 +120,7 @@ spec:
             {{- range .Values.gateway.imports }}
             - name: {{ .name }}
               containerPort: {{ .port }}
-              protocol: TCP
+              protocol: {{ default "tcp" .protocol | upper }}
             {{- end }}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {{- toYaml .Values.resources | nindent 12 }}
@@ -148,6 +155,6 @@ spec:
       nodePort: {{ .Values.gateway.service.nodePort }}
       {{- end }}
     {{- range .Values.gateway.imports }}
-    - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .name }}, protocol: TCP}
+    - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .name }}, protocol: {{ default "tcp" .protocol | upper }}}
     {{- end }}
 {{- end }}
