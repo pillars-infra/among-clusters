@@ -16,7 +16,7 @@ default application data path.
 ## Upgrade an existing Agent with Helm 4
 
 Use the packaged `upgrade-agent.sh` for the first upgrade from 0.3.37.
-Pass the installed release name, its namespace, the downloaded 0.3.39
+Pass the installed release name, its namespace, the downloaded 0.3.40
 Agent or umbrella archive, and your reviewed values file in that order.
 Keep the previous chart and values available for rollback. Upgrade the Hub first.
 

@@ -1,12 +1,12 @@
 dependencies:
 - name: among-clusters-hub
   repository: file://../among-clusters-hub
-  version: 0.3.39
+  version: 0.3.40
 - name: among-clusters-agent
   repository: file://../among-clusters-agent
-  version: 0.3.39
+  version: 0.3.40
 - name: among-clusters-headlamp
   repository: file://../among-clusters-headlamp
-  version: 0.3.39
-digest: sha256:d9f62a4f025737f93a5aab8fb359376d79347e08a439788817aae3a2773fcae7
-generated: "2026-12-14T04:03:31.270098+08:00"
+  version: 0.3.40
+digest: sha256:117212f837aa2438c419ea7c2676c91da59f64986221bcedaff659912795d1b3
+generated: "2026-12-18T04:45:50.332159+08:00"

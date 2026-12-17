@@ -14,7 +14,7 @@ AmongClusters 是面向 BYOC 服务的主权集群对等（Sovereign Cluster Pee
 ## 用 Helm 4 升级现有 Agent
 
 从 0.3.37 第一次升级时，请使用随包提供的 `upgrade-agent.sh`。
-按顺序传入已安装的 release 名称、其命名空间、下载好的 0.3.39 Agent 或 umbrella 包，
+按顺序传入已安装的 release 名称、其命名空间、下载好的 0.3.40 Agent 或 umbrella 包，
 以及审阅过的 values 文件。保留之前的 chart 和 values 以便回滚。先升级 Hub。
 
 旧 Deployment 带有默认的 rollingUpdate 字段。Helm 4 的服务端应用可能保留它，
