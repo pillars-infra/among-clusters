@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Pillars Among Product API",
-    "version": "0.1.0-candidate",
+    "version": "0.1.0-candidate.3",
     "description": "Independent sovereign-peering management API; existing QUIC/mTLS data plane remains. Contract declarations are distinct from implementation and business acceptance."
   },
   "servers": [
@@ -651,6 +651,191 @@
         },
         "x-implementation-status": "implemented"
       }
+    },
+    "/v1/health": {
+      "get": {
+        "summary": "Check API and configured owner target reads without inferring data-plane health",
+        "operationId": "check_health",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Check API and configured owner target reads without inferring data-plane health",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/schema": {
+      "get": {
+        "summary": "Get the served OpenAPI digest and operation IDs",
+        "operationId": "get_schema",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Get the served OpenAPI digest and operation IDs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Manifest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/schema/sync": {
+      "post": {
+        "summary": "Compare a caller manifest and return the current document on change without writing policy",
+        "operationId": "sync_schema",
+        "x-implementation-status": "implemented",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Manifest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Compare a caller manifest and return the current document on change without writing policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaSync"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body rejected by the HTTP server"
+          },
+          "415": {
+            "description": "Request body rejected by the HTTP server"
+          },
+          "422": {
+            "description": "Request body rejected by the HTTP server"
+          }
+        }
+      }
+    },
+    "/v1/exchanges": {
+      "get": {
+        "summary": "List Hub import, export and link declarations without inferring traffic",
+        "operationId": "list_exchanges",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "List Hub import, export and link declarations without inferring traffic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exchanges"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Classified failure; never includes Kubernetes credentials or raw adapter errors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1032,7 +1217,7 @@
           },
           "expiresAt": {
             "type": "integer",
-            "description": "Unix epoch seconds; default 120-second preview TTL, configurable 1–300 seconds."
+            "description": "Unix epoch seconds; default 120-second preview TTL, configurable 1\u2013300 seconds."
           }
         }
       },
@@ -1187,6 +1372,25 @@
           },
           "reason": {
             "type": "string"
+          },
+          "peerRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "advertisementRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "publisherRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "protocol": {
+            "type": "string",
+            "minLength": 1
+          },
+          "publicIngressDeclared": {
+            "type": "boolean"
           }
         },
         "description": "Domain identity/state projection; never raw Kubernetes spec or Secret/private identity material."
@@ -1214,6 +1418,140 @@
             ]
           },
           "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          }
+        }
+      },
+      "Manifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "version",
+          "digest",
+          "operations"
+        ],
+        "properties": {
+          "product": {
+            "const": "among"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "uniqueItems": true,
+            "maxItems": 256
+          }
+        }
+      },
+      "SchemaSync": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manifest",
+          "changed",
+          "added",
+          "removed"
+        ],
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/Manifest"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "openapiJson": {
+            "type": "string",
+            "description": "Present on change. Verify SHA-256 over the UTF-8 bytes before replacing the cached contract. Operation ID differences do not prove semantic compatibility."
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "api",
+          "targetsRead",
+          "controlRead",
+          "consumerVerification"
+        ],
+        "properties": {
+          "api": {
+            "const": "ready"
+          },
+          "targetsRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "controlRead": {
+            "enum": [
+              "ok",
+              "not_configured"
+            ]
+          },
+          "consumerVerification": {
+            "const": "not_run"
+          }
+        }
+      },
+      "Exchanges": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "consumerVerification",
+          "imports",
+          "exports",
+          "links"
+        ],
+        "properties": {
+          "scope": {
+            "const": "hub_namespace"
+          },
+          "consumerVerification": {
+            "const": "not_run"
+          },
+          "imports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          },
+          "exports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          },
+          "links": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Resource"
