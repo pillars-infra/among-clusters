@@ -1,6 +1,6 @@
 apiVersion: v2
 name: among-api
-version: 0.1.0-candidate.2
-appVersion: 0.1.0-candidate.2
+version: 0.1.0-candidate.3
+appVersion: 0.1.0-candidate.3
 description: Independent native Rust management API with customer TLS and scoped identity
 type: application

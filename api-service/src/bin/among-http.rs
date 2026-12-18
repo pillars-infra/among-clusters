@@ -16,7 +16,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut it = env::args().skip(1);
     while let Some(arg) = it.next() {
         if arg == "--help" {
-            println!("among-http --endpoint HTTPS_URL --token-file FILE status|resources KIND|plan --request-file DOMAIN_INTENT.json|execute --plan-file FILE --idempotency-key KEY|operation ID\nNative HTTP only; no kubectl or kubeconfig. Loopback HTTP is allowed for isolated validation.");
+            println!("among-http --endpoint HTTPS_URL --token-file FILE health|schema|schema-sync --request-file MANIFEST.json|exchanges|status|resources KIND|plan --request-file DOMAIN_INTENT.json|execute --plan-file FILE --idempotency-key KEY|operation ID\nNative HTTP only; no kubectl or kubeconfig. Loopback HTTP is allowed for isolated validation.");
             return Ok(());
         }
         if let Some(k) = arg.strip_prefix("--") {
@@ -77,7 +77,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = args.first().ok_or("command required")?.as_str();
     let base = endpoint.as_str().trim_end_matches('/');
     let mut request = match command {
-        "status" => client.get(format!("{base}/v1/{command}")),
+        "schema-sync" => {
+            let manifest: Value = serde_json::from_slice(&fs::read(need("request-file")?)?)?;
+            client
+                .post(format!("{base}/v1/schema/sync"))
+                .json(&manifest)
+        }
+        "health" | "schema" | "exchanges" | "status" => client.get(format!("{base}/v1/{command}")),
         "resources" => {
             if args.len() != 2
                 || ![

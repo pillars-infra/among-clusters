@@ -63,3 +63,23 @@ per-caller roles are not implemented. The server ServiceAccount restrictions are
 a separate Kubernetes adapter boundary, not product-caller role authorization.
 Deploy separate fixed owner scopes rather than claiming this process supplies
 multi-tenant access control.
+
+## Operator checks and contract synchronization
+
+Use the same HTTPS endpoint, customer CA and token file as for status.
+All four operations require the product bearer identity.
+
+| HTTP operation | among-http command | Evidence |
+| --- | --- | --- |
+| GET /v1/health | health | Reads each configured owner target. An empty scope reports not_configured. |
+| GET /v1/exchanges | exchanges | Lists Hub imports, exports and link status. Static gateway configuration and actual traffic require separate verification. |
+| GET /v1/schema | schema | Returns the product version, exact OpenAPI SHA-256 and operation IDs. |
+| POST /v1/schema/sync | schema-sync --request-file MANIFEST.json | Compares the last manifest and returns the updated OpenAPI JSON string when changed. |
+
+Save the first manifest alongside the bytes from /openapi.json and verify their
+digest. For each later sync, submit that manifest to the other API using its
+own credentials. Verify the returned document against the new digest before
+replacing the local pair. A changed document with identical operation IDs
+still needs schema review. Sync never downloads a caller-supplied URL or
+changes a live peer, service, policy or gateway. Use plans and conditional
+operations for authorized changes.

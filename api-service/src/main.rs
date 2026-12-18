@@ -1,3 +1,4 @@
+mod contract;
 #[path = "../../delivery/kube_tls.rs"]
 mod kube_tls;
 #[path = "../../delivery/tls.rs"]
@@ -254,6 +255,23 @@ fn projection(kind: &str, v: &Value) -> Value {
                 .as_str()
                 .and_then(|v| v.parse::<u64>().ok()));
         }
+        "imports" | "exports" => {
+            let fields: &[&str] = if kind == "imports" {
+                &["peerRef", "advertisementRef"]
+            } else {
+                &["publisherRef", "protocol"]
+            };
+            for key in fields {
+                if let Some(value) = v["spec"][key].as_str() {
+                    out[key] = json!(value);
+                }
+            }
+            if kind == "exports" {
+                out["publicIngressDeclared"] = json!(v["spec"]["publicIngress"]["endpoints"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()));
+            }
+        }
         "links" => {
             let status = &v["status"];
             if let Some(generation) = v["metadata"]["generation"].as_u64() {
@@ -498,10 +516,7 @@ async fn operation(State(app): State<Arc<App>>, Path(id): Path<String>) -> Resul
     Err(fail(404, "operation not found"))
 }
 async fn openapi() -> impl IntoResponse {
-    (
-        [("Content-Type", "application/json")],
-        include_str!("../../api/openapi.json"),
-    )
+    ([("Content-Type", "application/json")], contract::OPENAPI)
 }
 async fn docs() -> Html<&'static str> {
     Html(include_str!("../../api/docs/index.html"))
@@ -576,6 +591,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         gate: tokio::sync::Mutex::new(()),
     });
     let protected = Router::new()
+        .route("/v1/health", get(contract::health))
+        .route("/v1/schema", get(contract::schema))
+        .route("/v1/schema/sync", post(contract::sync))
+        .route("/v1/exchanges", get(contract::exchanges))
         .route("/v1/status", get(status))
         .route("/v1/resources/{kind}", get(resources))
         .route("/v1/plans", post(plan))

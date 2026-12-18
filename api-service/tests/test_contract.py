@@ -17,6 +17,19 @@ class Contract(unittest.TestCase):
         self.assertIn('links', schema['paths']['/v1/plans']['post']['responses']['200'])
         self.assertIn('links', schema['paths']['/v1/operations']['post']['responses']['201'])
 
+    def test_operator_coverage_matches_schema(self):
+        schema = json.loads((ROOT / 'api/openapi.json').read_text())
+        coverage = json.loads((ROOT / 'api/coverage.json').read_text())
+        declared = {f"{method.upper()} {path}" for path, item in schema["paths"].items()
+                    for method in item}
+        self.assertEqual(declared, set(coverage["contractOperations"]))
+        self.assertEqual(declared, set(coverage["implementedOperations"]))
+        self.assertEqual(schema["security"], [{"bearerAuth": []}])
+        for key in ("health", "schema", "schema/sync", "exchanges"):
+            operation, = schema["paths"]["/v1/" + key].values()
+            self.assertNotIn("security", operation)
+            self.assertIn("401", operation["responses"])
+
     def test_offline_docs_assets_are_pinned(self):
         import hashlib
         manifest = json.loads((ROOT / 'api/docs/vendor-manifest.json').read_text())
