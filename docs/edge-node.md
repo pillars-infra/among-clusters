@@ -96,6 +96,24 @@ Limits of this first version:
   those parts for others. Relative addresses work.
 - What a visitor has already downloaded stays with them after access ends.
 
+## The Mac app
+
+`Pillars.app` is the owner's panel without a Terminal: a window, and a menu bar item
+that shows whether anyone is viewing. Closing the window keeps sharing. Quitting stops
+it, and so does a crash, because the bundled `among-node panel --app` ends when the app
+does. The app and the command use the same identity and shares.
+
+Build it on a Mac with Go and Apple's command line tools. macOS 13 or later, Apple
+silicon and Intel:
+
+```sh
+scripts/mac-app.sh 0.1.0 dist      # Pillars.app, a zip and a picture of the page
+```
+
+The script opens the finished app once with an empty private folder to check it. Without
+`SIGN_IDENTITY` the app is signed for local use only, and another Mac refuses to open a
+downloaded copy until it is signed with a Developer ID and notarized.
+
 ## Sign-in with a company account
 
 Instead of a personal link, a visitor can be invited by email address. They open the
