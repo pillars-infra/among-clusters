@@ -96,6 +96,28 @@ Limits of this first version:
   those parts for others. Relative addresses work.
 - What a visitor has already downloaded stays with them after access ends.
 
+## Networks that block UDP
+
+Some offices and hotels let only web traffic out. With a fallback, computers there
+connect by WebSocket instead, without any setting on the computer:
+
+```sh
+node-relay serve ... --public-endpoint relay.example:8444 \
+  --public-endpoint https://relay.example/tunnel --fallback 127.0.0.1:8448
+```
+
+- Put your usual HTTPS proxy or ingress in front of `--fallback` and let it pass
+  WebSockets on. Without a domain, `http://IP:PORT` works too: the traffic inside is
+  encrypted and authenticated either way, and a proxy that opens the outer connection
+  cannot read it. Networks that inspect traffic may allow only `https`.
+- A computer tries the direct address first, and again after each lost connection. A
+  working fallback connection is not switched back while it lasts.
+- Computers behind a company proxy use `HTTPS_PROXY`, or `HTTP_PROXY` for an `http`
+  address. They do not read the proxy from system settings.
+- Computers that joined earlier learn the new address the next time they connect, if
+  their version supports it. Older ones keep using UDP.
+- It is slower on connections that lose packets, because both layers send again.
+
 ## Run a relay in Kubernetes
 
 [deploy/edge-node/relay.yaml](../deploy/edge-node/relay.yaml) runs one relay on one
@@ -136,7 +158,7 @@ Limits to plan for:
 - The relay carries the traffic and can read it unless the service uses TLS itself.
 - The address a computer reports is its own claim. Approving it means trusting that
   computer's owner to run the service they described.
-- Computers need outgoing UDP. There is no TCP fallback yet.
+- Without the [fallback](#networks-that-block-udp), computers need outgoing UDP.
 - Only TCP services are carried.
 - The state folder holds the relay's CA key and is written by one process. Keep it
   private and backed up, and run a single relay per folder. Losing it means every
@@ -155,4 +177,5 @@ Limits to plan for:
 
 `go test ./internal/edgenode` covers the approval and removal rules, links, sessions and
 the pages' request handling.
-`scripts/test-node-nat.sh` runs the real programs across a simulated home NAT.
+`scripts/test-node-nat.sh` runs the real programs across a simulated home NAT, also
+with all UDP blocked.

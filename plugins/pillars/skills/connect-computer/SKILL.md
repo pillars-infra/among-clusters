@@ -54,8 +54,9 @@ Tell the user that nothing is shared yet, and that closing the program or shutti
 down the computer disconnects it.
 
 If it cannot connect, the network may block outgoing UDP, which is common in
-offices. Suggest another network such as a phone hotspot. Do not try to work
-around an employer's firewall.
+offices. Newer versions then switch to web traffic by themselves, if the operator set
+that up; `status.endpoint` starts with `http` when they do. Otherwise suggest another
+network such as a phone hotspot. Do not try to work around an employer's rules.
 
 ## 4. Share a service
 
