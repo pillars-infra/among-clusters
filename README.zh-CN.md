@@ -91,6 +91,12 @@ Broker 命名空间是由运维方拥有的前置条件。Hub chart 把命名空
 迁移 Job 在删除四个旧 CRD 之前输出脱敏后的对象规格，不导出 Secret 和 status 内容。
 在初始化新的对等对象之前，把这些日志保留为审阅材料。
 
+## 接入一台不是集群的电脑
+
+受邀的 Mac、Windows 或 Linux 电脑可以从 NAT 之后，把一个本地服务提供给你的网络。
+需要电脑主人和网络管理员都同意。见[边缘节点指南](docs/edge-node.md)和
+[AI 助手插件](plugins/pillars/README.md)（英文）。
+
 ## Headlamp
 
 `ui/headlamp-plugin` 是独立的只读 Headlamp 包。它显示信任域、对端、已认证链路、公告、

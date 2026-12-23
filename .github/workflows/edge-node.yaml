@@ -1,0 +1,66 @@
+name: edge-node
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["node-v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25.x", cache: true}
+      - run: go test -count=3 ./internal/edgenode
+      - run: go build ./cmd/node
+  nat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25.x", cache: true}
+      - run: go test -race -count=3 ./internal/edgenode
+      - run: go build -o "$RUNNER_TEMP/" ./cmd/node ./cmd/node-relay
+      - name: Run the real programs across a simulated home NAT
+        run: sudo scripts/test-node-nat.sh "$RUNNER_TEMP/node" "$RUNNER_TEMP/node-relay"
+  release:
+    if: startsWith(github.ref, 'refs/tags/node-v')
+    needs: [test, nat]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25.x", cache: false}
+      - name: Build every platform
+        env: {CGO_ENABLED: "0"}
+        run: |
+          mkdir dist
+          flags="-s -w -X github.com/re8ch/among-clusters/internal/edgenode.Version=${GITHUB_REF_NAME#node-v}"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}; arch=${target#*/}; suffix=; [ "$os" = windows ] && suffix=.exe
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/among-node-$os-$arch$suffix" ./cmd/node
+          done
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/node-relay-linux-$arch" ./cmd/node-relay
+          done
+          cd dist && sha256sum * > SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with: {subject-path: "dist/*"}
+      - name: Publish
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest=false --title "Edge node ${GITHUB_REF_NAME#node-v}" --notes "Programs for docs/edge-node.md. Check downloads against SHA256SUMS."

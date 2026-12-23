@@ -1,0 +1,12 @@
+{
+  "name": "pillars-cloud",
+  "description": "Pillars Cloud plugins for connecting computers and networks",
+  "owner": {"name": "Pillars Cloud", "url": "https://github.com/pillars-infra"},
+  "plugins": [
+    {
+      "name": "pillars",
+      "source": "./plugins/pillars",
+      "description": "Connect a computer to a Pillars network and share only the services both sides approve"
+    }
+  ]
+}
