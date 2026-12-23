@@ -1,0 +1,66 @@
+# A public address for pages shared with named people. Apply after relay.yaml.
+# See docs/edge-node.md#give-shared-pages-a-public-address.
+#
+# Needs Gateway API and cert-manager. Replace SHARE_DOMAIN (a domain that holds
+# nothing else, such as share.example.com), ISSUER (a ClusterIssuer that can
+# validate by DNS, which wildcard certificates require), GATEWAY_CLASS and
+# GATEWAY_NAMESPACE (where the proxies of that class run).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: visitors
+  namespace: edge-node
+spec:
+  secretName: visitors-tls
+  dnsNames: ["*.SHARE_DOMAIN"]
+  issuerRef: {kind: ClusterIssuer, name: ISSUER}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: visitors
+  namespace: edge-node
+spec:
+  gatewayClassName: GATEWAY_CLASS
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.SHARE_DOMAIN"
+      tls: {mode: Terminate, certificateRefs: [{name: visitors-tls}]}
+      allowedRoutes: {namespaces: {from: Same}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: visitors
+  namespace: edge-node
+spec:
+  parentRefs: [{name: visitors, sectionName: https}]
+  hostnames: ["*.SHARE_DOMAIN"]
+  rules:
+    - backendRefs: [{name: relay-visitors, port: 8447}]
+      # A page may keep a live connection open for as long as it is shared.
+      timeouts: {request: 0s}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay-visitors
+  namespace: edge-node
+spec:
+  selector: {app.kubernetes.io/name: node-relay}
+  ports: [{name: visitors, protocol: TCP, port: 8447, appProtocol: http}]
+---
+# Only the proxies reach the page port. The console port stays unreachable.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay-visitors
+  namespace: edge-node
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: node-relay}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: GATEWAY_NAMESPACE}}}]
+      ports: [{protocol: TCP, port: 8447}]
