@@ -39,7 +39,8 @@ at "$router" iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j A
 mkdir "$work/site"; echo "hello from a home computer" >"$work/site/index.html"
 head -c 20000000 /dev/urandom >"$work/site/large.bin"
 at "$home" python3 -m http.server 3000 --bind 127.0.0.1 --directory "$work/site" >"$work/site.log" 2>&1 &
-at "$net" "$relay" serve --state "$work/relay" --trust-domain nat.test --public-endpoint 203.0.113.1:8444 >"$work/relay.log" 2>&1 &
+at "$net" "$relay" serve --state "$work/relay" --trust-domain nat.test --public-endpoint 203.0.113.1:8444 \
+  --public-endpoint http://203.0.113.1:8448/ --fallback 203.0.113.1:8448 >"$work/relay.log" 2>&1 &
 until_ok "relay" operator nodes
 
 at "$net" ip route add 192.168.50.0/24 via 203.0.113.2
@@ -68,6 +69,14 @@ cmp "$work/copy" "$work/site/large.bin" || fail "transfer was damaged"
 at "$router" iptables -I FORWARD -j DROP; sleep 2; at "$router" iptables -D FORWARD 1
 until_ok "recovery after an outage" at "$net" curl -sf -m 2 http://127.0.0.1:20000/
 pass "survived a network outage"
+
+at "$router" iptables -I FORWARD -p udp -j DROP
+via_web() { at "$home" "$node" status | jq -e '.status.state == "connected" and (.status.endpoint | startswith("http"))'; }
+for _ in $(seq 60); do if via_web >/dev/null 2>&1; then break; fi; sleep 1; done
+until_ok "fallback" via_web
+until_ok "page through the fallback" at "$net" curl -sf -m 2 http://127.0.0.1:20000/
+at "$net" curl -s -m 60 -w 'ok: UDP blocked, 20 MB as web traffic in %{time_total}s\n' -o "$work/copy2" http://127.0.0.1:20000/large.bin
+cmp "$work/copy2" "$work/site/large.bin" || fail "transfer was damaged on the fallback"
 
 operator revoke --node alice-mac >/dev/null
 if at "$net" curl -s -m 2 http://127.0.0.1:20000/ >/dev/null; then fail "reachable after removal"; fi

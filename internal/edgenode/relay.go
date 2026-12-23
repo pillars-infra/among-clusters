@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httputil"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,8 @@ type RelayConfig struct {
 	Directory   string
 	TrustDomain string
 	Listen      string   // UDP address computers dial
-	Endpoints   []string // public host:port values written into invitations
+	Endpoints   []string // public HOST:PORT values, and https:// addresses of the fallback
+	Fallback    string   // TCP address for computers whose network blocks UDP; empty is off
 	PublishHost string   // address approved services listen on
 	PublishFrom int
 	PublishTo   int
@@ -66,6 +68,7 @@ type Relay struct {
 	socket       net.PacketConn
 	transport    *quic.Transport
 	listener     *quic.Listener
+	fallback     *fallback // nil when off
 	mu           sync.Mutex
 	sessions     map[string]*session
 	publications map[string]*publication
@@ -97,9 +100,12 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 		return nil, errors.New("at least one public endpoint is required")
 	}
 	for _, endpoint := range config.Endpoints {
-		if _, _, err := net.SplitHostPort(endpoint); err != nil {
+		if err := checkEndpoint(endpoint); err != nil {
 			return nil, fmt.Errorf("public endpoint: %w", err)
 		}
+	}
+	if advertised := slices.ContainsFunc(config.Endpoints, isFallback); advertised != (config.Fallback != "") {
+		return nil, errors.New("the fallback needs both an address to listen on and a public endpoint that starts with https://")
 	}
 	if config.PublishFrom < 1 || config.PublishTo > 65535 || config.PublishFrom > config.PublishTo {
 		return nil, errors.New("publish port range is invalid")
@@ -137,12 +143,18 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 		return nil, err
 	}
 	r.transport = &quic.Transport{Conn: r.socket}
-	r.listener, err = r.transport.Listen(r.tlsConfig(), &quic.Config{
-		KeepAlivePeriod: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second,
-		MaxIncomingStreams: 8, MaxIncomingUniStreams: -1})
-	if err != nil {
+	quicConfig := &quic.Config{KeepAlivePeriod: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second,
+		MaxIncomingStreams: 8, MaxIncomingUniStreams: -1}
+	if r.listener, err = r.transport.Listen(r.tlsConfig(), quicConfig); err != nil {
 		r.socket.Close()
 		return nil, err
+	}
+	if config.Fallback != "" {
+		if r.fallback, err = openFallback(config.Fallback, r.tlsConfig(), quicConfig); err != nil {
+			r.listener.Close()
+			r.socket.Close()
+			return nil, fmt.Errorf("fallback: %w", err)
+		}
 	}
 	return r, nil
 }
@@ -206,19 +218,32 @@ func (r *Relay) Serve(ctx context.Context) error {
 			}
 		}
 	}()
+	if r.fallback != nil {
+		go func() { _ = r.fallback.serve() }()
+		go func() { _ = r.accept(ctx, r.fallback.listener) }()
+	}
+	return r.accept(ctx, r.listener)
+}
+
+func (r *Relay) accept(ctx context.Context, listener *quic.Listener) error {
 	for {
-		connection, err := r.listener.Accept(ctx)
+		connection, err := listener.Accept(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
 			return err
 		}
-		if connection.ConnectionState().TLS.NegotiatedProtocol == enrollALPN {
-			go r.serveEnrollment(ctx, connection)
-		} else {
-			go r.serveSession(ctx, connection)
-		}
+		go func() {
+			if connection.ConnectionState().TLS.NegotiatedProtocol == enrollALPN {
+				r.serveEnrollment(ctx, connection)
+			} else {
+				r.serveSession(ctx, connection)
+			}
+			if r.fallback != nil {
+				r.fallback.packets.drop(connection.RemoteAddr())
+			}
+		}()
 	}
 }
 
@@ -240,6 +265,9 @@ func (r *Relay) shutdown() {
 	}
 	for _, item := range r.sessions {
 		item.connection.CloseWithError(closeNormal, "relay stopping")
+	}
+	if r.fallback != nil {
+		r.fallback.close()
 	}
 	r.transport.Close()
 	r.socket.Close() // free the port even if a handshake was still in progress
@@ -313,6 +341,9 @@ func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
 	previous := r.sessions[node]
 	r.sessions[node] = current
 	r.mu.Unlock()
+	if r.fallback != nil {
+		r.fallback.packets.keep(connection.RemoteAddr())
+	}
 	if previous != nil {
 		previous.connection.CloseWithError(closeSuperseded, "another connection for this computer replaced this one")
 	}
@@ -371,7 +402,7 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 	r.closeMismatchedLocked()
 	r.mu.Unlock()
 	r.recordShareChanges(current.node, previous, shares, reported)
-	response := syncResponse{Shares: []ShareStatus{}}
+	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints}
 	for name, target := range shares {
 		status := ShareStatus{Name: name, State: "pending"}
 		if grant, ok := r.store.grant(current.node, name); ok && grant.Target == target {

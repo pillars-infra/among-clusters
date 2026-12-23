@@ -103,9 +103,10 @@ func (l *list) Set(value string) error { *l = append(*l, value); return nil }
 
 func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []string) error {
 	var endpoints list
-	flags.Var(&endpoints, "public-endpoint", "HOST:PORT computers dial; repeat for alternatives")
+	flags.Var(&endpoints, "public-endpoint", "HOST:PORT computers dial, or https://HOST/PATH that leads to --fallback; repeat for alternatives")
 	trust := flags.String("trust-domain", "", "permanent name of this network")
 	listen := flags.String("listen", ":8444", "UDP address to accept computers on")
+	fallback := flags.String("fallback", "", "TCP address for computers whose network blocks UDP, such as 127.0.0.1:8448; empty is off")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
 	to := flags.Int("publish-to", 20099, "last port for approved services")
@@ -116,7 +117,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints,
+	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {

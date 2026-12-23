@@ -102,6 +102,7 @@ const Pillars = {};
   // Error messages from the programs are in English; the usual ones get a translation.
   const known = [
     [/invitation is invalid, expired/, "邀请码无效、已过期或已被使用，请向对方要一个新的。"],
+    [/directly or as web traffic/, "连不上网络，直连和网页通道都试过了。请检查网络，或问问管理员接入点是否在运行。"],
     [/cannot reach the network/, "连不上网络。它需要向外的 UDP 连接，有些办公室会拦截，可以换手机热点试试。"],
     [/not an invitation code|incomplete or damaged|missing required/, "邀请码不完整，请重新复制整段。"],
     [/already connected to this network/, "这个名字已经有一台电脑在用，请换个名字或先移除它。"],

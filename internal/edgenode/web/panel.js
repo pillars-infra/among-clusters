@@ -65,6 +65,7 @@ Pillars.panel = (root) => {
       h("main", { className: "page narrow" }, h("div", { className: "stack" }, h("h1", {}, title),
         state.failure && h("p", { className: "note warn" }, state.failure),
         !state.joined ? joinForm() : status === "removed" ? h("div", { className: "stack" }, h("p", {}, t("要再次接入，请先清除旧的身份，再向管理员要新的邀请码。", "To join again, clear the old identity first, then ask the operator for a new code.")), h("div", {}, h("button", { type: "button", className: "main", onclick: () => act("leave") }, t("清除旧身份", "Clear old identity")))) : [
+          connected && /^https?:/.test(state.status.endpoint || "") && h("p", { className: "note" }, t("你所在的网络拦截了直连，已自动改走网页通道。功能一样，可能会慢一些。", "This network blocks direct connections, so web traffic is used instead. Everything works, perhaps more slowly.")),
           h("p", { className: "quiet" }, t("两把锁都扣上，对方才能打开。你随时可以松开自己这一把。", "Others can open a service only while both latches are closed. You can release yours at any time.")),
           h("ul", {}, state.shares.map((share) => shareView(share, state))),
           h("div", { className: "row" }, h("button", { type: "button", className: "main", "data-key": "add", onclick: add }, t("分享一个服务", "Share a service")),
