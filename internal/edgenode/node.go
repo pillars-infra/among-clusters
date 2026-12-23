@@ -1,0 +1,563 @@
+package edgenode
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/quic-go/quic-go"
+)
+
+// Version is set at build time for released binaries.
+var Version = "dev"
+
+type membership struct {
+	Node           string             `json:"node"`
+	Endpoints      []string           `json:"endpoints"`
+	CASHA256       string             `json:"caSha256"`
+	PrivateKey     ed25519.PrivateKey `json:"privateKey"`
+	CertificatePEM []byte             `json:"certificatePem,omitempty"`
+	TokenSHA256    string             `json:"tokenSha256"` // recognises a retry of the same invitation
+}
+
+// NodeStatus is written by the running process for the status command.
+type NodeStatus struct {
+	State     string        `json:"state"` // connected, connecting, removed or stopped
+	Message   string        `json:"message,omitempty"`
+	Endpoint  string        `json:"endpoint,omitempty"`
+	UpdatedAt time.Time     `json:"updatedAt"`
+	Shares    []ShareStatus `json:"shares,omitempty"`
+}
+
+type sharesFile struct {
+	Shares []Share `json:"shares"`
+}
+
+// Node is the owner's side: its private directory is the only source of what
+// may be reached on this computer, whatever the relay asks for.
+type Node struct {
+	directory string
+	Log       *slog.Logger
+	poll      time.Duration
+	heartbeat time.Duration
+}
+
+func OpenNode(directory string) *Node {
+	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, heartbeat: 10 * time.Second}
+}
+
+func DefaultNodeDirectory() (string, error) {
+	if value := os.Getenv("AMONG_NODE_HOME"); value != "" {
+		return value, nil
+	}
+	base, err := os.UserConfigDir()
+	return filepath.Join(base, "among-node"), err
+}
+
+func (n *Node) file(name string) string { return filepath.Join(n.directory, name) }
+
+var ErrNotJoined = errors.New("this computer has not joined a network; ask its operator for an invitation code")
+
+func (n *Node) membership() (membership, error) {
+	var value membership
+	err := readJSON(n.file("identity.json"), &value)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && len(value.CertificatePEM) == 0) {
+		return value, ErrNotJoined
+	}
+	return value, err
+}
+
+func (n *Node) readShares() (sharesFile, error) {
+	value := sharesFile{Shares: []Share{}}
+	err := readJSON(n.file("shares.json"), &value)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return value, err
+}
+
+// updateShares serialises edits, because an assistant may run several commands
+// at once and none of them may be lost.
+func (n *Node) updateShares(edit func([]Share) ([]Share, error)) error {
+	lock := n.file("shares.lock")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		file, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			file.Close()
+			break
+		}
+		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > 10*time.Second {
+			_ = os.Remove(lock) // left behind by a command that was killed
+		} else if time.Now().After(deadline) {
+			return fmt.Errorf("another among-node command is still changing the shares: %w", err)
+		}
+	}
+	defer os.Remove(lock)
+	current, err := n.readShares()
+	if err != nil {
+		return err
+	}
+	if current.Shares, err = edit(current.Shares); err != nil {
+		return err
+	}
+	return writePrivate(n.file("shares.json"), current)
+}
+
+func quicClientConfig() *quic.Config {
+	return &quic.Config{KeepAlivePeriod: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second, MaxIncomingStreams: 256, MaxIncomingUniStreams: -1}
+}
+
+func clientTLS(caSHA256, protocol string) *tls.Config {
+	// VerifyConnection pins the private CA from the invitation; web PKI and
+	// hostnames are deliberately unused because relays need no public domain.
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{protocol}, InsecureSkipVerify: true, VerifyConnection: verifyRelay(caSHA256)}
+}
+
+// Join spends an invitation. The private key is created here and never sent.
+func (n *Node) Join(ctx context.Context, code string) (string, error) {
+	invite, err := ParseInvite(code)
+	if err != nil {
+		return "", err
+	}
+	if existing, existingErr := n.membership(); existingErr == nil {
+		return "", fmt.Errorf("this computer already joined as %q; run leave first", existing.Node)
+	} else if !errors.Is(existingErr, ErrNotJoined) {
+		return "", existingErr
+	}
+	if !time.Now().Before(invite.ExpiresAt) {
+		return "", errInvite
+	}
+	var member membership
+	_ = readJSON(n.file("identity.json"), &member)
+	if tokenHash := fingerprint([]byte(invite.Token)); member.TokenSHA256 != tokenHash {
+		_, private, keyErr := ed25519.GenerateKey(nil)
+		if keyErr != nil {
+			return "", keyErr
+		}
+		member = membership{PrivateKey: private, TokenSHA256: tokenHash}
+	}
+	member.Node, member.Endpoints, member.CASHA256 = invite.Node, invite.Endpoints, invite.CASHA256
+	// Saved before the request so that a lost reply can be retried with the same key.
+	if err = writePrivate(n.file("identity.json"), member); err != nil {
+		return "", err
+	}
+	var failures []error
+	for _, endpoint := range invite.Endpoints {
+		response, dialErr := enrollAt(ctx, endpoint, invite, member.PrivateKey.Public().(ed25519.PublicKey))
+		if dialErr != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", endpoint, dialErr))
+			continue
+		}
+		if response.Error != "" {
+			return "", errors.New(response.Error)
+		}
+		if _, err = parseCertificatePEM(response.CertificatePEM); err != nil {
+			return "", err
+		}
+		member.CertificatePEM = response.CertificatePEM
+		if err = writePrivate(n.file("identity.json"), member); err != nil {
+			return "", err
+		}
+		// A new network starts with nothing shared, whatever an older one had.
+		return invite.Node, writePrivate(n.file("shares.json"), sharesFile{Shares: []Share{}})
+	}
+	return "", fmt.Errorf("cannot reach the network (it needs outgoing UDP, which some offices block): %w", errors.Join(failures...))
+}
+
+func enrollAt(ctx context.Context, endpoint string, invite Invite, public ed25519.PublicKey) (enrollResponse, error) {
+	var response enrollResponse
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	connection, err := quic.DialAddr(ctx, endpoint, clientTLS(invite.CASHA256, enrollALPN), quicClientConfig())
+	if err != nil {
+		return response, err
+	}
+	defer connection.CloseWithError(closeNormal, "")
+	stream, err := connection.OpenStreamSync(ctx)
+	if err != nil {
+		return response, err
+	}
+	deadline, _ := ctx.Deadline()
+	_ = stream.SetDeadline(deadline)
+	if err = writeMessage(stream, enrollRequest{Token: invite.Token, PublicKey: public}); err != nil {
+		return response, err
+	}
+	return response, readMessage(stream, &response)
+}
+
+func (n *Node) Share(name, target string, allowLAN, confirmSensitive bool) (Share, error) {
+	if err := ValidName(name); err != nil {
+		return Share{}, err
+	}
+	if _, err := n.membership(); err != nil {
+		return Share{}, err
+	}
+	target, err := ParseTarget(target, allowLAN)
+	if err != nil {
+		return Share{}, err
+	}
+	if service := SensitiveService(target); service != "" && !confirmSensitive {
+		return Share{}, fmt.Errorf("port in %s is normally %s and would let other people control this computer; repeat with --confirm-sensitive only if the owner explicitly wants that", target, service)
+	}
+	share := Share{Name: name, Target: target}
+	return share, n.updateShares(func(shares []Share) ([]Share, error) {
+		if index := slices.IndexFunc(shares, func(s Share) bool { return s.Name == name }); index >= 0 {
+			shares[index] = share
+			return shares, nil
+		}
+		if len(shares) >= maxShares {
+			return nil, fmt.Errorf("at most %d services can be shared", maxShares)
+		}
+		return append(shares, share), nil
+	})
+}
+
+func (n *Node) Unshare(name string) error {
+	if _, err := n.membership(); err != nil {
+		return err
+	}
+	return n.updateShares(func(shares []Share) ([]Share, error) {
+		kept := slices.DeleteFunc(slices.Clone(shares), func(s Share) bool { return s.Name == name })
+		if len(kept) == len(shares) {
+			return nil, fmt.Errorf("%q is not shared", name)
+		}
+		return kept, nil
+	})
+}
+
+// Stop asks a running process to disconnect, the same way on every system.
+func (n *Node) Stop() error {
+	if _, err := n.membership(); err != nil {
+		return err
+	}
+	return writePrivate(n.file("stopped.json"), true)
+}
+
+func (n *Node) stopped() bool {
+	_, err := os.Stat(n.file("stopped.json"))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// Leave deletes this computer's key and shares. A running process notices the
+// missing key and disconnects.
+func (n *Node) Leave() error {
+	var failures []error
+	for _, name := range []string{"identity.json", "shares.json", "status.json", "stopped.json", "shares.lock"} {
+		if err := os.Remove(n.file(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+type LocalView struct {
+	Joined bool       `json:"joined"`
+	Node   string     `json:"node,omitempty"`
+	Shares []Share    `json:"shares"`
+	Status NodeStatus `json:"status"`
+}
+
+func (n *Node) View() (LocalView, error) {
+	view := LocalView{Shares: []Share{}, Status: NodeStatus{State: "stopped"}}
+	member, err := n.membership()
+	if errors.Is(err, ErrNotJoined) {
+		return view, nil
+	}
+	if err != nil {
+		return view, err
+	}
+	view.Joined, view.Node = true, member.Node
+	shares, err := n.readShares()
+	if err != nil {
+		return view, err
+	}
+	view.Shares = shares.Shares
+	var status NodeStatus
+	if readJSON(n.file("status.json"), &status) == nil {
+		// A process that died without a final update must not look connected.
+		if time.Since(status.UpdatedAt) < 3*n.heartbeat || status.State == "removed" {
+			view.Status = status
+		} else {
+			view.Status.Message = "the connection process is not running"
+		}
+	}
+	return view, nil
+}
+
+func (n *Node) writeStatus(status NodeStatus) {
+	status.UpdatedAt = time.Now().UTC()
+	if err := writePrivate(n.file("status.json"), status); err != nil {
+		n.Log.Warn("cannot write status", "error", err)
+	}
+}
+
+var (
+	errStopped    = errors.New("stopped by the owner")
+	ErrRemoved    = errors.New("the network operator removed this computer")
+	ErrSuperseded = errors.New("another process on this computer took over the connection")
+)
+
+// Run keeps the computer connected until ctx ends, the owner stops it, or the
+// operator removes it.
+func (n *Node) Run(ctx context.Context) error {
+	if _, err := n.membership(); err != nil {
+		return err
+	}
+	if err := os.Remove(n.file("stopped.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	backoff := time.Second
+	for attempt := 0; ; attempt++ {
+		member, err := n.membership()
+		if err != nil {
+			return nil // the owner left
+		}
+		endpoint := member.Endpoints[attempt%len(member.Endpoints)]
+		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint})
+		started := time.Now()
+		err = n.runSession(ctx, member, endpoint)
+		var closed *quic.ApplicationError
+		if errors.As(err, &closed) && closed.Remote {
+			switch closed.ErrorCode {
+			case closeRevoked:
+				err = ErrRemoved
+			case closeSuperseded:
+				return ErrSuperseded // the newer process owns status.json
+			}
+		}
+		switch {
+		case errors.Is(err, errStopped) || ctx.Err() != nil:
+			if _, joinedErr := n.membership(); joinedErr == nil {
+				n.writeStatus(NodeStatus{State: "stopped"})
+			}
+			return nil
+		case errors.Is(err, ErrRemoved):
+			n.writeStatus(NodeStatus{State: "removed", Message: ErrRemoved.Error()})
+			return ErrRemoved
+		}
+		n.Log.Warn("disconnected", "endpoint", endpoint, "error", err, "retryIn", backoff)
+		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint, Message: err.Error()})
+		if time.Since(started) > time.Minute {
+			backoff = time.Second
+		}
+		if !n.waitRetry(ctx, backoff) {
+			if _, joinedErr := n.membership(); joinedErr == nil {
+				n.writeStatus(NodeStatus{State: "stopped"})
+			}
+			return nil
+		}
+		backoff = min(backoff*2, 20*time.Second)
+	}
+}
+
+// ownerStopped also treats a removed or unreadable directory as a stop.
+func (n *Node) ownerStopped() bool {
+	_, memberErr := n.membership()
+	return memberErr != nil || n.stopped()
+}
+
+func (n *Node) waitRetry(ctx context.Context, delay time.Duration) bool {
+	until := time.Now().Add(delay)
+	for time.Now().Before(until) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(n.poll, time.Until(until))):
+		}
+		if n.ownerStopped() {
+			return false
+		}
+	}
+	return true
+}
+
+type activeStreams struct {
+	mu    sync.Mutex
+	next  int
+	items map[int]activeStream
+}
+type activeStream struct {
+	share  Share
+	cancel context.CancelFunc
+}
+
+func (a *activeStreams) add(share Share, cancel context.CancelFunc) (remove func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.next++
+	id := a.next
+	a.items[id] = activeStream{share, cancel}
+	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.items, id) }
+}
+func (a *activeStreams) keepOnly(shares []Share) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, item := range a.items {
+		if !slices.Contains(shares, item.share) {
+			item.cancel()
+		}
+	}
+}
+
+func (n *Node) runSession(ctx context.Context, member membership, endpoint string) error {
+	leaf, err := parseCertificatePEM(member.CertificatePEM)
+	if err != nil {
+		return err
+	}
+	config := clientTLS(member.CASHA256, sessionALPN)
+	config.Certificates = []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: member.PrivateKey}}
+	connection, err := quic.DialAddr(ctx, endpoint, config, quicClientConfig())
+	if err != nil {
+		return err
+	}
+	defer connection.CloseWithError(closeNormal, "")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	active := &activeStreams{items: map[int]activeStream{}}
+	go func() {
+		for {
+			stream, acceptErr := connection.AcceptStream(ctx)
+			if acceptErr != nil {
+				return
+			}
+			go n.serveStream(ctx, stream, active)
+		}
+	}()
+	renew := time.Until(leaf.NotAfter) < nodeCertificateLifetime*2/3
+	var previous []Share
+	var lastSync time.Time
+	for {
+		if n.ownerStopped() {
+			return errStopped
+		}
+		current, readErr := n.readShares()
+		if readErr != nil {
+			return errStopped
+		}
+		active.keepOnly(current.Shares)
+		if lastSync.IsZero() || !slices.Equal(previous, current.Shares) || time.Since(lastSync) >= n.heartbeat {
+			response, syncErr := syncOnce(ctx, connection, syncRequest{Shares: current.Shares, Platform: runtime.GOOS + "/" + runtime.GOARCH, Version: Version, Renew: renew})
+			if syncErr != nil {
+				// Prefer the relay's close reason, for example that this computer was removed.
+				if cause := context.Cause(connection.Context()); cause != nil {
+					return cause
+				}
+				return syncErr
+			}
+			if response.Error != "" {
+				return errors.New(response.Error)
+			}
+			if len(response.CertificatePEM) > 0 && n.saveRenewal(member, response.CertificatePEM) {
+				renew = false
+			}
+			previous, lastSync = current.Shares, time.Now()
+			n.writeStatus(NodeStatus{State: "connected", Endpoint: endpoint, Shares: response.Shares})
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-connection.Context().Done():
+			return context.Cause(connection.Context())
+		case <-time.After(n.poll):
+		}
+	}
+}
+
+func (n *Node) saveRenewal(member membership, renewed []byte) bool {
+	leaf, err := parseCertificatePEM(renewed)
+	if err != nil || !member.PrivateKey.Public().(ed25519.PublicKey).Equal(leaf.PublicKey) {
+		return false
+	}
+	// Do not write the identity back if the owner left in the meantime.
+	if current, err := n.membership(); err != nil || !current.PrivateKey.Equal(member.PrivateKey) {
+		return false
+	}
+	member.CertificatePEM = renewed
+	return writePrivate(n.file("identity.json"), member) == nil
+}
+
+func syncOnce(ctx context.Context, connection *quic.Conn, request syncRequest) (syncResponse, error) {
+	var response syncResponse
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	stream, err := connection.OpenStreamSync(ctx)
+	if err != nil {
+		return response, err
+	}
+	defer stream.CancelRead(0)
+	deadline, _ := ctx.Deadline()
+	_ = stream.SetDeadline(deadline)
+	if err = writeMessage(stream, request); err != nil {
+		return response, err
+	}
+	stream.Close()
+	return response, readMessage(stream, &response)
+}
+
+// serveStream re-reads the owner's list for every connection and only accepts an
+// exact match, so the relay cannot choose what is reached on this computer.
+func (n *Node) serveStream(ctx context.Context, stream *quic.Stream, active *activeStreams) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	refuse := func() {
+		_, _ = stream.Write([]byte{streamRefused})
+		stream.Close()
+		stream.CancelRead(0)
+	}
+	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
+	request, err := readShareHeader(stream)
+	if err != nil {
+		refuse()
+		return
+	}
+	defer active.add(request, cancel)()
+	current, err := n.readShares()
+	target, targetErr := ParseTarget(request.Target, true)
+	if err != nil || n.stopped() || targetErr != nil || target != request.Target || !slices.Contains(current.Shares, request) {
+		n.Log.Warn("refused a connection to something that is not shared", "share", request.Name)
+		refuse()
+		return
+	}
+	local, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
+	if err != nil {
+		n.Log.Warn("the shared service is not running", "share", request.Name, "target", target)
+		refuse()
+		return
+	}
+	if _, err = stream.Write([]byte{streamAccepted}); err != nil {
+		local.Close()
+		return
+	}
+	_ = stream.SetDeadline(time.Time{})
+	pipe(ctx, local, stream)
+}
+
+// readShareHeader reads one line without consuming the payload that follows it.
+func readShareHeader(r io.Reader) (Share, error) {
+	line := make([]byte, 0, 128)
+	one := make([]byte, 1)
+	for len(line) < 512 {
+		if _, err := io.ReadFull(r, one); err != nil {
+			return Share{}, err
+		}
+		if one[0] == '\n' {
+			var share Share
+			err := json.Unmarshal(line, &share)
+			return share, err
+		}
+		line = append(line, one[0])
+	}
+	return Share{}, errors.New("share header is too long")
+}

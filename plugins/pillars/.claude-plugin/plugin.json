@@ -1,0 +1,10 @@
+{
+  "name": "pillars",
+  "version": "0.1.0",
+  "description": "Connect a computer to a Pillars network and share only the services both sides approve",
+  "author": {"name": "Pillars Cloud", "url": "https://github.com/pillars-infra"},
+  "homepage": "https://amocls.org",
+  "repository": "https://github.com/pillars-infra/among-clusters",
+  "license": "Apache-2.0",
+  "keywords": ["tunnel", "network", "remote-access"]
+}

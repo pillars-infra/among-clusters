@@ -118,6 +118,12 @@ The migration Job emits sanitized object specifications before deleting the four
 legacy CRDs. Secrets and status payloads are not exported. Keep the logs as the
 review artifact before initializing new peering objects.
 
+## Connect a computer that is not a cluster
+
+An invited Mac, Windows or Linux computer can offer one local service to your
+network from behind NAT, once its owner and the operator both approve it. See the
+[edge node guide](docs/edge-node.md) and the [AI assistant plugin](plugins/pillars/README.md).
+
 ## Headlamp
 
 `ui/headlamp-plugin` is an independent, read-only Headlamp package. It displays
