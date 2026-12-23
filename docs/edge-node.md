@@ -175,6 +175,23 @@ kubectl -n edge-node scale deploy/relay --replicas=0               # switch ever
 An approved service is then at `relay.edge-node.svc:<port>`, only from labelled
 namespaces.
 
+### Install with Helm
+
+[charts/edge-node](../charts/edge-node/values.yaml) installs the same relay with checked
+values, with or without [visitor pages](#without-a-gateway).
+
+```sh
+helm install relay charts/edge-node --namespace edge-node --create-namespace \
+  --set image.digest=sha256:... --set trustDomain=edge.example.com \
+  --set machine.name=NODE --set machine.address=ADDRESS \
+  --set pages.enabled=true --set pages.domain=share.example.com \
+  --set pages.tls.clusterIssuer=ISSUER
+```
+
+Image tags ending in `-relay` hold only the relay and download much faster. The
+relay's register stays when the release is removed; delete its volume claim to forget
+every computer.
+
 ### Give shared pages a public address
 
 [deploy/edge-node/visitors.yaml](../deploy/edge-node/visitors.yaml) adds a wildcard

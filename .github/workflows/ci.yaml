@@ -24,6 +24,14 @@ jobs:
           helm template agent-managed charts/among-clusters-agent --namespace tenant --set clusterID=test --set tenant=test --set trustDomain=test.example --set hubEndpoint=https://hub.example --set image.digest=$digest --set gateway.peerBundleSecret=peer --set managedAccess.enabled=true --set managedAccess.brokerEndpoint=https://hub.example/broker >/tmp/agent-managed.yaml
           helm lint charts/among-clusters-headlamp --set headlamp.pluginsPVC.existingClaim=plugins
           helm template headlamp charts/among-clusters-headlamp --set headlamp.pluginsPVC.existingClaim=plugins >/tmp/headlamp.yaml
+          relay="--set image.digest=$digest,trustDomain=pages.edge-node.internal,machine.name=node-a,machine.address=192.0.2.1"
+          pages="$relay,pages.enabled=true,pages.domain=share.example.com,pages.tls.clusterIssuer=dns"
+          helm lint charts/edge-node $pages
+          helm template relay charts/edge-node $pages >/tmp/edge-node-pages.yaml
+          helm template relay charts/edge-node $relay,networkAccess.enabled=true >/tmp/edge-node.yaml
+          if helm template relay charts/edge-node $relay,pages.enabled=true; then exit 1; fi
+          if grep -q 'containerPort: 844[578]' /tmp/edge-node-pages.yaml; then exit 1; fi
+          python3 scripts/test_edge_node_chart.py /tmp/edge-node-pages.yaml deploy/edge-node/pages.yaml
           helm dependency build charts/among-clusters
           helm lint charts/among-clusters --set agent.enabled=true --set among-clusters-agent.clusterID=test --set among-clusters-agent.tenant=test --set among-clusters-agent.trustDomain=test.example --set among-clusters-agent.image.digest=$digest
       - name: Verify private metrics and Sentry egress render contracts
