@@ -90,11 +90,35 @@ Limits of this first version:
 
 - Only plain HTTP services on the computer. A local server that uses HTTPS itself can
   be shared as a network port only.
-- A person is whoever opened the link first. There is no single sign-on or email check
-  yet, so send links privately.
+- With a personal link, a person is whoever opened it first, so send links privately or
+  use [sign-in](#sign-in-with-a-company-account).
 - Pages with absolute `http://localhost:3000` addresses in their content will not load
   those parts for others. Relative addresses work.
 - What a visitor has already downloaded stays with them after access ends.
+
+## Sign-in with a company account
+
+Instead of a personal link, a visitor can be invited by email address. They open the
+page's plain address and sign in with an OpenID Connect provider such as Google, Okta,
+Keycloak or Dex, on as many as five browsers.
+
+1. Register a web application at the provider with this one return address, whatever
+   pages you share: `https://login.share.example/.pillars/callback`, where
+   `share.example` is your `--visitors-url` without the `*`.
+2. Start the relay with `--login-issuer https://idp.example --login-client-id ID` and
+   the client secret in the environment variable `NODE_RELAY_LOGIN_SECRET`.
+3. Fill in the email address in the console, or use
+   `node-relay invite-visitor --node alice-mac --share web --name "Li Lei" --email li.lei@example.com`.
+
+- The provider must state that the address is verified (`email_verified: true`). Some
+  providers leave this out by default; those accounts are refused.
+- A sign-in lasts 12 hours. Disabling an account at the provider therefore takes effect
+  within that time; removing the person here takes effect at once.
+- The operator sees attempts by people who are not on the list, with their address.
+- The shared program gets the person's name, never the provider's answer or the session.
+- Anyone who knows a page's address can see that it asks for sign-in.
+- The relay needs outgoing HTTPS to the provider, which the supplied NetworkPolicy
+  blocks. If the provider is down, only new sign-ins fail.
 
 ## Networks that block UDP
 

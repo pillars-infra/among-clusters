@@ -50,6 +50,8 @@ web pages, because a network port has no login.
    `node-relay invite-visitor --node alice-mac --share web --name "Li Lei"`.
    Give the user the `link` once, to send to that person only. The first browser that
    opens it keeps the access. For a new device use `node-relay relink-visitor --id ID`.
+   If the relay runs with `--login-issuer`, add `--email ADDRESS` and the person signs in
+   with that account on any device; the `link` is then not a secret.
 3. `node-relay nodes` lists each page's visitors with their IDs and whether they are
    watching.
 
