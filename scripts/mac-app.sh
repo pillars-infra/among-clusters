@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 app="$folder/Pillars.app"
 [ ! -e "$app" ] || { echo "$app already exists"; exit 1; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp apps/macos/Pillars.icns "$app/Contents/Resources/"
 flags="-s -w -X github.com/re8ch/among-clusters/internal/edgenode.Version=$version"
 for arch in arm64 amd64; do
   CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "$flags" -o "$work/node-$arch" ./cmd/node
@@ -26,6 +27,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>org.amocls.pillars</string>
 <key>CFBundleName</key><string>Pillars</string>
 <key>CFBundleExecutable</key><string>Pillars</string>
+<key>CFBundleIconFile</key><string>Pillars</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
 <key>CFBundleVersion</key><string>${version%%-*}</string>

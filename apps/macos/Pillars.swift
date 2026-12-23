@@ -107,7 +107,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
-        window.setFrameAutosaveName("panel")
+        if checkFolder == nil { window.setFrameAutosaveName("panel") }
     }
 
     @objc private func showWindow() {
