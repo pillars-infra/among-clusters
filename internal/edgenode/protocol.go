@@ -45,11 +45,11 @@ func ValidName(name string) error {
 }
 
 // Invite carries everything a computer needs to reach and authenticate the
-// relay. Pinning the relay CA means no public domain or web certificate is used.
+// relay. Trusting only the enclosed relay CA means no public domain or web certificate is used.
 type Invite struct {
 	Node      string    `json:"node"`
 	Endpoints []string  `json:"endpoints"`
-	CASHA256  string    `json:"caSha256"`
+	Authority []byte    `json:"authority"` // relay CA certificate, DER
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -72,7 +72,7 @@ func ParseInvite(value string) (Invite, error) {
 	if err != nil || json.Unmarshal(raw, &invite) != nil {
 		return invite, errors.New("the invitation code is incomplete or damaged; copy it again")
 	}
-	if ValidName(invite.Node) != nil || len(invite.Endpoints) == 0 || len(invite.CASHA256) != 64 || invite.Token == "" {
+	if ValidName(invite.Node) != nil || len(invite.Endpoints) == 0 || len(invite.Authority) == 0 || invite.Token == "" {
 		return invite, errors.New("the invitation code is missing required fields")
 	}
 	return invite, nil

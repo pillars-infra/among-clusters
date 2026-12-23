@@ -250,9 +250,11 @@ func TestInvitationIsSingleUseTimeLimitedAndPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := invite
-	wrong.CASHA256 = strings.Repeat("0", 64)
+	if wrong.Authority, _, err = newAuthority("test.example", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	encoded, _ := wrong.Encode()
-	if _, err = OpenNode(t.TempDir()).Join(context.Background(), encoded); err == nil || !strings.Contains(err.Error(), "not the one named") {
+	if _, err = OpenNode(t.TempDir()).Join(context.Background(), encoded); err == nil || !strings.Contains(err.Error(), "unknown authority") {
 		t.Fatalf("accepted a relay with another identity: %v", err)
 	}
 	first := OpenNode(t.TempDir())

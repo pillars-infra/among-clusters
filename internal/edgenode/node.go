@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +27,7 @@ var Version = "dev"
 type membership struct {
 	Node           string             `json:"node"`
 	Endpoints      []string           `json:"endpoints"`
-	CASHA256       string             `json:"caSha256"`
+	Authority      []byte             `json:"authority"` // relay CA certificate, DER
 	PrivateKey     ed25519.PrivateKey `json:"privateKey"`
 	CertificatePEM []byte             `json:"certificatePem,omitempty"`
 	TokenSHA256    string             `json:"tokenSha256"` // recognises a retry of the same invitation
@@ -119,10 +120,15 @@ func quicClientConfig() *quic.Config {
 	return &quic.Config{KeepAlivePeriod: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second, MaxIncomingStreams: 256, MaxIncomingUniStreams: -1}
 }
 
-func clientTLS(caSHA256, protocol string) *tls.Config {
-	// VerifyConnection pins the private CA from the invitation; web PKI and
-	// hostnames are deliberately unused because relays need no public domain.
-	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{protocol}, InsecureSkipVerify: true, VerifyConnection: verifyRelay(caSHA256)}
+// clientTLS trusts only the authority from the invitation, never web authorities.
+func clientTLS(authorityDER []byte, protocol string) (*tls.Config, error) {
+	authority, err := x509.ParseCertificate(authorityDER)
+	if err != nil {
+		return nil, errors.New("the invitation does not name a valid relay")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(authority)
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{protocol}, RootCAs: roots, ServerName: relayServerName}, nil
 }
 
 // Join spends an invitation. The private key is created here and never sent.
@@ -148,7 +154,7 @@ func (n *Node) Join(ctx context.Context, code string) (string, error) {
 		}
 		member = membership{PrivateKey: private, TokenSHA256: tokenHash}
 	}
-	member.Node, member.Endpoints, member.CASHA256 = invite.Node, invite.Endpoints, invite.CASHA256
+	member.Node, member.Endpoints, member.Authority = invite.Node, invite.Endpoints, invite.Authority
 	// Saved before the request so that a lost reply can be retried with the same key.
 	if err = writePrivate(n.file("identity.json"), member); err != nil {
 		return "", err
@@ -180,7 +186,11 @@ func enrollAt(ctx context.Context, endpoint string, invite Invite, public ed2551
 	var response enrollResponse
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	connection, err := quic.DialAddr(ctx, endpoint, clientTLS(invite.CASHA256, enrollALPN), quicClientConfig())
+	config, err := clientTLS(invite.Authority, enrollALPN)
+	if err != nil {
+		return response, err
+	}
+	connection, err := quic.DialAddr(ctx, endpoint, config, quicClientConfig())
 	if err != nil {
 		return response, err
 	}
@@ -318,6 +328,12 @@ func (n *Node) Run(ctx context.Context) error {
 	if err := os.Remove(n.file("stopped.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	defer func() {
+		// Leave may have run while this process was writing its last status.
+		if _, err := n.membership(); errors.Is(err, ErrNotJoined) {
+			_ = os.Remove(n.file("status.json"))
+		}
+	}()
 	backoff := time.Second
 	for attempt := 0; ; attempt++ {
 		member, err := n.membership()
@@ -339,9 +355,7 @@ func (n *Node) Run(ctx context.Context) error {
 		}
 		switch {
 		case errors.Is(err, errStopped) || ctx.Err() != nil:
-			if _, joinedErr := n.membership(); joinedErr == nil {
-				n.writeStatus(NodeStatus{State: "stopped"})
-			}
+			n.writeStatus(NodeStatus{State: "stopped"})
 			return nil
 		case errors.Is(err, ErrRemoved):
 			n.writeStatus(NodeStatus{State: "removed", Message: ErrRemoved.Error()})
@@ -352,23 +366,21 @@ func (n *Node) Run(ctx context.Context) error {
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
-		if !n.waitRetry(ctx, backoff) {
-			if _, joinedErr := n.membership(); joinedErr == nil {
-				n.writeStatus(NodeStatus{State: "stopped"})
-			}
+		if !n.waitRetry(ctx, member, backoff) {
+			n.writeStatus(NodeStatus{State: "stopped"})
 			return nil
 		}
 		backoff = min(backoff*2, 20*time.Second)
 	}
 }
 
-// ownerStopped also treats a removed or unreadable directory as a stop.
-func (n *Node) ownerStopped() bool {
-	_, memberErr := n.membership()
-	return memberErr != nil || n.stopped()
+// ownerStopped also ends a process whose key was deleted or replaced by a new join.
+func (n *Node) ownerStopped(running membership) bool {
+	current, err := n.membership()
+	return err != nil || !current.PrivateKey.Equal(running.PrivateKey) || n.stopped()
 }
 
-func (n *Node) waitRetry(ctx context.Context, delay time.Duration) bool {
+func (n *Node) waitRetry(ctx context.Context, member membership, delay time.Duration) bool {
 	until := time.Now().Add(delay)
 	for time.Now().Before(until) {
 		select {
@@ -376,7 +388,7 @@ func (n *Node) waitRetry(ctx context.Context, delay time.Duration) bool {
 			return false
 		case <-time.After(min(n.poll, time.Until(until))):
 		}
-		if n.ownerStopped() {
+		if n.ownerStopped(member) {
 			return false
 		}
 	}
@@ -416,7 +428,10 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 	if err != nil {
 		return err
 	}
-	config := clientTLS(member.CASHA256, sessionALPN)
+	config, err := clientTLS(member.Authority, sessionALPN)
+	if err != nil {
+		return err
+	}
 	config.Certificates = []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: member.PrivateKey}}
 	connection, err := quic.DialAddr(ctx, endpoint, config, quicClientConfig())
 	if err != nil {
@@ -439,7 +454,7 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 	var previous []Share
 	var lastSync time.Time
 	for {
-		if n.ownerStopped() {
+		if n.ownerStopped(member) {
 			return errStopped
 		}
 		current, readErr := n.readShares()

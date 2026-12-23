@@ -35,7 +35,7 @@ among-node share web 3000
 among-node status
 ```
 
-The endpoint may be an IP address: the invitation pins the relay's own CA, so no
+The endpoint may be an IP address: the invitation carries the relay's own CA, so no
 domain or public certificate is involved.
 
 ## Security model

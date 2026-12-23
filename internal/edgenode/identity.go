@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -20,6 +19,10 @@ const (
 	relayCertificateLifetime = 30 * 24 * time.Hour
 	relayPath                = "/relay"
 	nodePath                 = "/node/"
+
+	// relayServerName is a fixed name inside each private CA, not a DNS record.
+	// Only relay certificates carry it, so a computer cannot pose as the relay.
+	relayServerName = "relay.edge-node.internal"
 )
 
 func spiffe(trustDomain, path string) *url.URL {
@@ -48,7 +51,11 @@ func issue(authority *x509.Certificate, key ed25519.PrivateKey, id *url.URL, pub
 	if err != nil {
 		return nil, err
 	}
-	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: number, Subject: pkix.Name{CommonName: id.String()},
+	var names []string
+	if usage == x509.ExtKeyUsageServerAuth {
+		names = []string{relayServerName}
+	}
+	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: number, DNSNames: names, Subject: pkix.Name{CommonName: id.String()},
 		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(lifetime), URIs: []*url.URL{id}, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}}, authority, public, key)
 }
@@ -63,23 +70,4 @@ func parseCertificatePEM(raw []byte) (*x509.Certificate, error) {
 		return nil, errors.New("invalid certificate")
 	}
 	return x509.ParseCertificate(block.Bytes)
-}
-
-// verifyRelay replaces web PKI with the CA pinned by the invitation.
-func verifyRelay(caSHA256 string) func(tls.ConnectionState) error {
-	return func(state tls.ConnectionState) error {
-		if len(state.PeerCertificates) != 2 || fingerprint(state.PeerCertificates[1].Raw) != caSHA256 {
-			return errors.New("the relay is not the one named in the invitation")
-		}
-		roots := x509.NewCertPool()
-		roots.AddCert(state.PeerCertificates[1])
-		leaf := state.PeerCertificates[0]
-		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
-			return err
-		}
-		if len(leaf.URIs) != 1 || leaf.URIs[0].Path != relayPath {
-			return errors.New("the certificate does not belong to a relay")
-		}
-		return nil
-	}
 }

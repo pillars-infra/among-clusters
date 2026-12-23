@@ -463,7 +463,7 @@ func (r *Relay) Invite(node string, ttl time.Duration) (InviteResult, error) {
 	if err != nil {
 		return InviteResult{}, err
 	}
-	code, err := Invite{Node: node, Endpoints: r.config.Endpoints, CASHA256: fingerprint(r.store.state.AuthorityDER), Token: token, ExpiresAt: expires}.Encode()
+	code, err := Invite{Node: node, Endpoints: r.config.Endpoints, Authority: r.store.state.AuthorityDER, Token: token, ExpiresAt: expires}.Encode()
 	r.config.Log.Info("invitation created", "node", node, "expiresAt", expires)
 	return InviteResult{Node: node, Code: code, ExpiresAt: expires}, err
 }
