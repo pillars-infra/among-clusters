@@ -303,6 +303,18 @@ func TestConsoleNeedsASingleUseSignin(t *testing.T) {
 	if status, _, _ := newBrowser(t, gate, "http://localhost:8445").do("GET", "/", ""); status != http.StatusUnauthorized {
 		t.Fatal(status)
 	}
+	if status, _, header := operator.do("POST", "/api/signout", "{}"); status != 200 || !strings.Contains(header.Get("Set-Cookie"), "HttpOnly") {
+		t.Fatal(status, header)
+	}
+	if status, _, _ := operator.do("POST", "/api/state", "{}"); status != http.StatusUnauthorized {
+		t.Fatal("still signed in after signing out", status)
+	}
+	result, _ = n.relay.Signin("Neo")
+	_, secret, _ = strings.Cut(result["link"].(string), "#")
+	operator.do("POST", "/api/signin", `{"secret":"`+secret+`"}`)
+	if status, _, _ := operator.do("POST", "/api/state", "{}"); status != 200 {
+		t.Fatal(status)
+	}
 	n.clock.advance(signinSessionLifetime + time.Minute)
 	if status, _, _ := operator.do("POST", "/api/state", "{}"); status != http.StatusUnauthorized {
 		t.Fatal("the session did not end", status)
