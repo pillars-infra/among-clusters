@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -20,6 +21,7 @@ type Panel struct {
 
 	mu      sync.Mutex
 	running bool
+	again   bool // connect once more after the stop in progress
 	failure string
 }
 
@@ -46,7 +48,7 @@ func (p *Panel) Link() string {
 
 func (p *Panel) Serve() error {
 	if _, err := p.node.membership(); err == nil && !p.node.stopped() {
-		p.connect()
+		p.connect(false)
 	}
 	server := pageServer(p.handler())
 	defer server.Close()
@@ -64,14 +66,27 @@ func (p *Panel) Serve() error {
 func (p *Panel) connected() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.running }
 
 // connect keeps the computer connected from this process, unless another
-// among-node process already does.
-func (p *Panel) connect() {
+// among-node process already does. Asked while an earlier stop is still taking
+// effect, it connects again afterwards.
+func (p *Panel) connect(joined bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if view, err := p.node.View(); p.running || (err == nil && view.Status.State == "connected") {
+	stopping := p.node.stopped()
+	if p.running {
+		p.again = stopping || joined // a new identity ends the old connection
 		return
 	}
-	p.running, p.failure = true, ""
+	if view, err := p.node.View(); err == nil && view.Status.State == "connected" && !stopping {
+		return
+	}
+	p.run()
+}
+
+// run is called with p.mu held.
+func (p *Panel) run() {
+	// Cleared here, so that stopped() from now on means a newer request to stop.
+	_ = os.Remove(p.node.file("stopped.json"))
+	p.running, p.again, p.failure = true, false, ""
 	go func() {
 		err := p.node.Run(p.life)
 		p.mu.Lock()
@@ -80,7 +95,17 @@ func (p *Panel) connect() {
 		if err != nil {
 			p.failure = err.Error()
 		}
+		if p.again && p.life.Err() == nil {
+			p.run()
+		}
 	}()
+}
+
+func (p *Panel) stop() error {
+	p.mu.Lock()
+	p.again = false
+	p.mu.Unlock()
+	return p.node.Stop()
 }
 
 func (p *Panel) handler() http.Handler {
@@ -115,7 +140,7 @@ func (p *Panel) handler() http.Handler {
 			if _, err := p.node.Join(ctx, in.Code); err != nil {
 				return err
 			}
-			p.connect()
+			p.connect(true)
 			return nil
 		}),
 		"share": do(func(_ context.Context, in input) error {
@@ -123,8 +148,8 @@ func (p *Panel) handler() http.Handler {
 			return err
 		}),
 		"unshare": do(func(_ context.Context, in input) error { return p.node.Unshare(in.Name) }),
-		"start":   do(func(context.Context, input) error { p.connect(); return nil }),
-		"stop":    do(func(context.Context, input) error { return p.node.Stop() }),
+		"start":   do(func(context.Context, input) error { p.connect(false); return nil }),
+		"stop":    do(func(context.Context, input) error { return p.stop() }),
 		"leave":   do(func(context.Context, input) error { return p.node.Leave() }),
 	})
 }

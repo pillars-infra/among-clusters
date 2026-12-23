@@ -338,6 +338,14 @@ func TestOwnerPanelIsPrivateAndEditsTheSameShares(t *testing.T) {
 	if status, body, _ := owner.do("POST", "/api/share", `{"name":"ssh","target":"22"}`); status != http.StatusUnprocessableEntity || !strings.Contains(body, "SSH") {
 		t.Fatal(status, body)
 	}
+	// Connect clicked while the stop is still taking effect must not be lost.
+	owner.do("POST", "/api/stop", "{}")
+	owner.do("POST", "/api/start", "{}")
+	eventually(t, "reconnect at once", func() bool { return n.relay.Nodes()[0].Online && !node.stopped() })
+	time.Sleep(300 * time.Millisecond)
+	if !n.relay.Nodes()[0].Online {
+		t.Fatal("the later request to connect was ignored")
+	}
 	if status, _, _ := owner.do("POST", "/api/stop", "{}"); status != 200 {
 		t.Fatal(status)
 	}
@@ -346,6 +354,15 @@ func TestOwnerPanelIsPrivateAndEditsTheSameShares(t *testing.T) {
 		t.Fatal(status)
 	}
 	eventually(t, "reconnect", func() bool { return n.relay.Nodes()[0].Online })
+	// Leaving and joining again right away must end up connected.
+	if err := n.relay.Revoke("alice"); err != nil {
+		t.Fatal(err)
+	}
+	owner.do("POST", "/api/leave", "{}")
+	if status, body, _ := owner.do("POST", "/api/join", `{"code":"`+n.invite("alice")+`"}`); status != 200 {
+		t.Fatal(status, body)
+	}
+	eventually(t, "the new identity to connect", func() bool { nodes := n.relay.Nodes(); return len(nodes) == 1 && nodes[0].Online })
 	cancel()
 	if err = <-done; err != nil {
 		t.Fatal(err)
