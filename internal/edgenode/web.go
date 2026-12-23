@@ -140,9 +140,13 @@ func (s *signins) spend(w http.ResponseWriter, secret string, secure bool) bool 
 	delete(s.links, key)
 	session, hash := newSecret()
 	s.sessions[string(hash)] = signin{item.name, s.now().Add(signinSessionLifetime)}
-	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: session, Path: "/", HttpOnly: true, Secure: secure,
-		SameSite: http.SameSiteStrictMode, MaxAge: int(signinSessionLifetime / time.Second)})
+	s.setCookie(w, session, int(signinSessionLifetime/time.Second), secure)
 	return true
+}
+
+func (s *signins) setCookie(w http.ResponseWriter, value string, maxAge int, secure bool) {
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: value, Path: "/", HttpOnly: true, Secure: secure,
+		SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 
 func (s *signins) who(request *http.Request) (string, bool) {
@@ -157,13 +161,13 @@ func (s *signins) who(request *http.Request) (string, bool) {
 	return item.name, ok
 }
 
-func (s *signins) signOut(w http.ResponseWriter, request *http.Request) {
+func (s *signins) signOut(w http.ResponseWriter, request *http.Request, secure bool) {
 	if cookie, err := request.Cookie(s.cookie); err == nil {
 		s.mu.Lock()
 		delete(s.sessions, string(hashSecret(cookie.Value)))
 		s.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.cookie, Path: "/", MaxAge: -1})
+	s.setCookie(w, "", -1, secure)
 }
 
 // signedPages serves a page and its actions to signed-in browsers only. origin
@@ -182,7 +186,7 @@ func signedPages(origin string, auth *signins, page string, assets []string, act
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/signout", func(w http.ResponseWriter, request *http.Request) {
-		auth.signOut(w, request)
+		auth.signOut(w, request, scheme == "https")
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/{action}", func(w http.ResponseWriter, request *http.Request) {
