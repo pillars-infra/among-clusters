@@ -432,7 +432,11 @@ func (r *Relay) RelinkVisitor(actor, id string) (VisitorLink, error) {
 	if err != nil {
 		return VisitorLink{}, err
 	}
-	r.record(byOperator, actor, "visitor-relinked", person.Node, person.Share, person.Name)
+	action := "visitor-relinked"
+	if person.Email != "" {
+		action = "visitor-signed-out"
+	}
+	r.record(byOperator, actor, action, person.Node, person.Share, person.Name)
 	return r.visitorLink(person, secret, grant), nil
 }
 

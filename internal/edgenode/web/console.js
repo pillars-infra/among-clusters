@@ -84,7 +84,7 @@ Pillars.console = (root) => {
       person.state === "unopened" ? person.email ? t("还没登录", "has not signed in") : t("还没打开链接", "has not opened the link") :
         [live && person.state === "watching" ? t("正在看", "watching now") : person.lastSeen ? t(`${ago(person.lastSeen, now)}看过`, `seen ${ago(person.lastSeen, now)}`) : t("已打开", "opened"), person.browser, `${person.requests} ${t("次请求", "requests")}`, size(person.bytes)].filter(Boolean).join(" · "))),
     h("span", { className: "row" },
-      h("button", { type: "button", className: "plain", "data-key": `relink-${person.id}`, onclick: () => dialog({ title: person.email ? t(`让 ${person.name} 重新登录？`, `Sign ${person.name} out?`) : t(`给 ${person.name} 换新链接？`, `New link for ${person.name}?`), body: h("p", {}, person.email ? t("所有设备立即退出，需要重新登录才能打开。设备丢失时用这个。", "Every device is signed out at once and must sign in again. Use this when a device is lost.") : t("旧链接和正在使用的浏览器会立即失效。换手机或换电脑时用这个。", "The old link and the browser that used it stop working at once. Use this when they change device.")), action: person.email ? t("全部退出", "Sign out") : t("换新链接", "Create new link"), submit: async () => { const next = await call("/api/relink-visitor", { id: person.id }); view.refresh(); return showLink(next, node.name, share.name); } }) }, person.email ? t("退出登录", "Sign out") : t("换链接", "New link")),
+      !(person.email && person.state === "unopened") && h("button", { type: "button", className: "plain", "data-key": `relink-${person.id}`, onclick: () => dialog({ title: person.email ? t(`让 ${person.name} 重新登录？`, `Sign ${person.name} out?`) : t(`给 ${person.name} 换新链接？`, `New link for ${person.name}?`), body: h("p", {}, person.email ? t("所有设备立即退出，需要重新登录才能打开。设备丢失时用这个。", "Every device is signed out at once and must sign in again. Use this when a device is lost.") : t("旧链接和正在使用的浏览器会立即失效。换手机或换电脑时用这个。", "The old link and the browser that used it stop working at once. Use this when they change device.")), action: person.email ? t("全部退出", "Sign out") : t("换新链接", "Create new link"), submit: async () => { const next = await call("/api/relink-visitor", { id: person.id }); view.refresh(); return showLink(next, node.name, share.name); } }) }, person.email ? t("退出登录", "Sign out") : t("换链接", "New link")),
       h("button", { type: "button", className: "plain", "data-key": `remove-${person.id}`, onclick: () => act("remove-visitor", { id: person.id }, t(`${person.name} 已不能访问`, `${person.name} no longer has access`)) }, t("收回", "Remove"))));
 
   const requestTable = (id) => {
@@ -142,6 +142,7 @@ Pillars.console = (root) => {
       resumed: [`${who} 恢复了全部分享`, `${who} resumed everything`],
       "visitor-invited": [`${who} 邀请 ${detail} 查看 ${share}`, `${who} invited ${detail} to ${share}`],
       "visitor-relinked": [`${who} 给 ${detail} 换了 ${share} 的链接`, `${who} made a new ${share} link for ${detail}`],
+      "visitor-signed-out": [`${who} 让 ${detail} 在所有设备上退出了 ${share}`, `${who} signed ${detail} out of ${share} on every device`],
       "visitor-removed": [`${who} 收回了 ${detail} 对 ${share} 的访问`, `${who} removed ${detail} from ${share}`],
       "link-opened": [`${who} 打开了 ${share} 的链接（${detail}）`, `${who} opened the ${share} link (${detail})`],
       "link-refused": [`有人想用另一个浏览器打开 ${who} 的 ${share} 链接，已拦下（${detail}）`, `Blocked another browser from using ${who}'s ${share} link (${detail})`],

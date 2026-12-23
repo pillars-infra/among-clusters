@@ -121,26 +121,27 @@ func endLogin(w http.ResponseWriter, result string) {
 	gateRedirect(w, gatePrefix+"enter?login="+result)
 }
 
-// signinPage reports whether people can sign in at this address.
-func (r *Relay) signinPage(host string) bool {
+// signinPage finds the page people sign in to at this address. It returns the
+// relay's own record of the host, so a redirect never repeats what a browser sent.
+func (r *Relay) signinPage(host string) (string, bool) {
 	if r.login == nil {
-		return false
+		return "", false
 	}
-	_, _, ok := r.store.findVisitor(host, func(v visitor) bool { return v.Email != "" })
-	return ok
+	_, grant, ok := r.store.findVisitor(host, func(v visitor) bool { return v.Email != "" })
+	return grant.Host, ok
 }
 
 // outsideState is what a browser without access hears.
 func (r *Relay) outsideState(request *http.Request) string {
-	if r.signinPage(r.pageName(request)) {
+	if _, ok := r.signinPage(r.pageName(request)); ok {
 		return "sign-in"
 	}
 	return "closed"
 }
 
 func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
-	host := r.pageName(request)
-	if !r.signinPage(host) {
+	host, ok := r.signinPage(r.pageName(request))
+	if !ok {
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
@@ -167,8 +168,9 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 // ask for.
 func (r *Relay) serveLoginCallback(w http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
-	host, _, _ := strings.Cut(query.Get("state"), ".")
-	if r.pageName(request) != loginHost || !r.signinPage(host) {
+	asked, _, _ := strings.Cut(query.Get("state"), ".")
+	host, ok := r.signinPage(asked)
+	if r.pageName(request) != loginHost || !ok {
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
