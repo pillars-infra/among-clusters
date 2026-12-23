@@ -69,6 +69,13 @@ around an employer's firewall.
 Changing the address of a share cancels its approval, so the operator must approve
 again.
 
+If the user would rather click than talk, start `among-node panel` in the background:
+it opens a private page on this computer to share, stop and see who is watching, and
+it replaces `among-node up`. Version 0.1.0-alpha.1 does not have it.
+
+In `status`, `people` lists who may open a page and who is `watching`. `down` means
+that the shared program is not running, so visitors see a waiting page.
+
 ## 5. Stop
 
 | The user wants | Command |

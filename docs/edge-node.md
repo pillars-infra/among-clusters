@@ -37,6 +37,65 @@ among-node status
 The endpoint may be an IP address: the invitation carries the relay's own CA, so no
 domain or public certificate is involved.
 
+## Web pages for named people
+
+A port that is open to the network suits programs. For a web page there is a second
+kind of approval, `people`: each person gets a personal link and opens it in a
+browser, with nothing to install.
+
+```sh
+node-relay serve --trust-domain network.example --public-endpoint relay.example:8444 \
+  --console 127.0.0.1:8445 --visitors 127.0.0.1:8447
+node-relay signin --name Neo       # prints a one-time link to the operator console
+among-node panel                   # the owner's page, on the computer itself
+```
+
+| Page | Who | What for |
+| --- | --- | --- |
+| Console | Operators | Invite computers, approve, give out and take back links, see requests and history, pause everything |
+| Visitor page | People with a link | Says who invited them, then shows the shared page, or why it is not available |
+| Panel | The computer's owner | Join, share, see who is watching, stop |
+
+Both services are off unless `serve` names an address for them. The defaults work on
+one computer without a domain or certificate, because browsers resolve
+`*.localhost` themselves. To let people elsewhere open pages, put a proxy with HTTPS
+in front:
+
+- `--visitors-url https://*.share.example` needs a wildcard DNS name and certificate.
+  The proxy must pass the original `Host` header and WebSockets on. Use a name that
+  carries nothing else.
+- `--console-url https://console.example` is only needed if operators cannot use a
+  port forward. Do not place it under the visitors' name.
+
+In Kubernetes, `kubectl -n edge-node port-forward deploy/relay 8445 8447` reaches both
+without exposing anything.
+
+How links and pages behave:
+
+- A link works in the first browser that opens it. Its secret is after the `#`, so
+  chat previews and link scanners neither see nor spend it. A new device needs a new
+  link (`relink-visitor`).
+- Taking back one link cuts that person's open requests and nobody else's.
+  Withdrawal, the end of the approval, a changed address, `pause` and the owner's own
+  stop cut everybody. Extending an approval keeps the list of people; a new approval
+  after one has ended starts with an empty list.
+- The local program receives the request as if it came from `localhost`, so
+  development servers work without changing their settings. It gets the visitor's name,
+  percent-encoded, in `X-Pillars-Visitor`; it never gets the link or the session.
+- Joins, approvals, links and visits are kept in `activity.jsonl` in the state folder,
+  about 4 MB at most. The last 100 requests of each page are kept in memory only.
+  Visitors are told that they can be seen.
+
+Limits of this first version:
+
+- Only plain HTTP services on the computer. A local server that uses HTTPS itself can
+  be shared as a network port only.
+- A person is whoever opened the link first. There is no single sign-on or email check
+  yet, so send links privately.
+- Pages with absolute `http://localhost:3000` addresses in their content will not load
+  those parts for others. Relative addresses work.
+- What a visitor has already downloaded stays with them after access ends.
+
 ## Run a relay in Kubernetes
 
 [deploy/edge-node/relay.yaml](../deploy/edge-node/relay.yaml) runs one relay on one
@@ -57,6 +116,11 @@ namespaces.
 - Both sides use TLS 1.3 over QUIC. A computer is identified by a key that never
   leaves it. The relay checks that key against its register on every connection, so
   removal does not wait for a certificate to expire.
+- Every shared page has its own host name, so pages cannot read each other's cookies.
+  Requests that another site makes with a visitor's session are refused.
+- Console sessions last 12 hours and end when the relay restarts. The console and the
+  panel answer only to their own address and only to requests from their own page.
+- Link secrets are stored as hashes.
 - The computer checks every incoming connection against its owner's list. A relay
   that was taken over still cannot reach a service that is not on it.
 - Targets must be the computer itself or, with an explicit flag, a private network
@@ -66,7 +130,7 @@ namespaces.
 
 Limits to plan for:
 
-- An approved port has no login. It listens on `127.0.0.1` unless `--publish-host`
+- A port approved for the network has no login. It listens on `127.0.0.1` unless `--publish-host`
   says otherwise; restrict who can reach that address, for example with a
   NetworkPolicy.
 - The relay carries the traffic and can read it unless the service uses TLS itself.
@@ -84,10 +148,11 @@ Limits to plan for:
 | --- | --- | --- |
 | [NetBird](https://github.com/netbirdio/netbird) | Joining whole networks, with mature clients | Self-hosting needs a public domain and TCP 80/443 plus UDP 3478, and brings its own identity and policy system. Prefer it if computers must reach entire networks |
 | [frp](https://github.com/fatedier/frp) | Simple port forwarding | The client decides what to expose; an operator's approval of one exact service, with an end time, would still have to be built around it |
-| Cloudflare Tunnel | Public web pages without a server | Traffic and policy move to a third party |
+| Cloudflare Tunnel | Public web pages without a server, with login by email code | Traffic and policy move to a third party, and the computer's owner alone decides |
 | Edge node | One named service, approved by both sides | Reuses the QUIC and mutual TLS approach of this project, but is new code that we maintain |
 
 ## Tests
 
-`go test ./internal/edgenode` covers the approval and removal rules.
+`go test ./internal/edgenode` covers the approval and removal rules, links, sessions and
+the pages' request handling.
 `scripts/test-node-nat.sh` runs the real programs across a simulated home NAT.
