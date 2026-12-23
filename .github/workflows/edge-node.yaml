@@ -44,15 +44,22 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
       id-token: write
       attestations: write
     env:
       VERSION: ${{ inputs.version }}
+      IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - name: Choose the tag
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION=${GITHUB_REF_NAME#node-v}; fi
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a version: $VERSION"; exit 1; }
+          # Checked before anything is published, so a used version keeps its image.
+          if [ "$GITHUB_REF_TYPE" != tag ] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/node-v$VERSION" >/dev/null 2>&1; then
+            echo "node-v$VERSION already exists"; exit 1
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -70,9 +77,32 @@ jobs:
           for arch in amd64 arm64; do
             GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/node-relay-linux-$arch" ./cmd/node-relay
           done
-          cd dist && sha256sum * > SHA256SUMS
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+      - uses: docker/build-push-action@v6
+        id: relay
+        with:
+          context: .
+          target: relay
+          push: true
+          tags: ${{ env.IMAGE }}:node-v${{ env.VERSION }}
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          provenance: true
+          sbom: true
+      - uses: azure/setup-helm@v4
+        with: {version: v3.16.4}
+      # The installation catalog accepts only what this manifest lists.
+      - name: Package the chart and list what was released
+        run: scripts/edge-node-release.sh "$VERSION" "$IMAGE" "${{ steps.relay.outputs.digest }}" "$GITHUB_SHA" dist
       - uses: actions/attest-build-provenance@v2
         with: {subject-path: "dist/*"}
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.relay.outputs.digest }}
+          push-to-registry: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,7 +110,4 @@ jobs:
         run: |
           # A tag push already has its tag; a manual run creates it at the tested commit.
           if [ "$GITHUB_REF_TYPE" = tag ]; then at=(--verify-tag); else at=(--target "$GITHUB_SHA"); fi
-          if [ "$GITHUB_REF_TYPE" != tag ] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/node-v$VERSION" >/dev/null 2>&1; then
-            echo "node-v$VERSION already exists"; exit 1
-          fi
           gh release create "node-v$VERSION" dist/* "${at[@]}" --latest=false --title "Edge node $VERSION" --notes "Programs for docs/edge-node.md. Check downloads against SHA256SUMS."

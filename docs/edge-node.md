@@ -188,6 +188,10 @@ helm install relay charts/edge-node --namespace edge-node --create-namespace \
   --set pages.tls.clusterIssuer=ISSUER
 ```
 
+Releases after `node-v0.1.0-alpha.1` carry this chart as `edge-node-VERSION.tgz`. It
+already names its own image, so leave out `image.digest`. `delivery-manifest.json` in the
+same release lists the image and the checksum of every file.
+
 Image tags ending in `-relay` hold only the relay and download much faster. The
 relay's register stays when the release is removed; delete its volume claim to forget
 every computer.

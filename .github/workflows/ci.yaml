@@ -32,6 +32,11 @@ jobs:
           if helm template relay charts/edge-node $relay,pages.enabled=true; then exit 1; fi
           if grep -q 'containerPort: 844[578]' /tmp/edge-node-pages.yaml; then exit 1; fi
           python3 scripts/test_edge_node_chart.py /tmp/edge-node-pages.yaml deploy/edge-node/pages.yaml
+          mkdir /tmp/release && echo program >/tmp/release/among-node
+          scripts/edge-node-release.sh 0.0.1-test.1 ghcr.io/example/relay $digest "$GITHUB_SHA" /tmp/release
+          (cd /tmp/release && sha256sum --check --strict SHA256SUMS)
+          jq -e --arg image "ghcr.io/example/relay@$digest" '.release == "node-v0.0.1-test.1" and .images.relay == $image and (.files | length) == 2' /tmp/release/delivery-manifest.json
+          helm template relay /tmp/release/edge-node-0.0.1-test.1.tgz --set trustDomain=pages.edge-node.internal,machine.name=node-a,machine.address=192.0.2.1 | grep "image: ghcr.io/example/relay@$digest"
           helm dependency build charts/among-clusters
           helm lint charts/among-clusters --set agent.enabled=true --set among-clusters-agent.clusterID=test --set among-clusters-agent.tenant=test --set among-clusters-agent.trustDomain=test.example --set among-clusters-agent.image.digest=$digest
       - name: Verify private metrics and Sentry egress render contracts
