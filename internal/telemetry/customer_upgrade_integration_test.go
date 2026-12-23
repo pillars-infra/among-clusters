@@ -65,6 +65,8 @@ func TestCustomerAgentStrategyUpgradeOnAPIServer(t *testing.T) {
 	currentBytes, _ = json.Marshal(current)
 	args := []string{"apply", "--server-side", "--field-manager=customer-upgrade-preflight", "-n", ns, "-f", "-"}
 	run(currentBytes, args...)
+	// The migration is fenced by resourceVersion, which the controller's first status updates change.
+	run(nil, "rollout", "status", "deployment/among-clusters-agent", "-n", ns, "--timeout=60s")
 	before := run(nil, "get", "deployment", "among-clusters-agent", "-n", ns, "-o", "json")
 	var original map[string]any
 	_ = json.Unmarshal(before, &original)
