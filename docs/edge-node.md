@@ -59,7 +59,7 @@ among-node panel                   # the owner's page, on the computer itself
 Both services are off unless `serve` names an address for them. The defaults work on
 one computer without a domain or certificate, because browsers resolve
 `*.localhost` themselves. To let people elsewhere open pages, put a proxy with HTTPS
-in front:
+in front ([in Kubernetes](#give-shared-pages-a-public-address)):
 
 - `--visitors-url https://*.share.example` needs a wildcard DNS name and certificate.
   The proxy must pass the original `Host` header and WebSockets on. Use a name that
@@ -174,6 +174,29 @@ kubectl -n edge-node scale deploy/relay --replicas=0               # switch ever
 
 An approved service is then at `relay.edge-node.svc:<port>`, only from labelled
 namespaces.
+
+### Give shared pages a public address
+
+[deploy/edge-node/visitors.yaml](../deploy/edge-node/visitors.yaml) adds a wildcard
+certificate, an HTTPS entrance and a route to the relay's page port.
+
+1. Choose a domain that holds nothing else, such as `share.example.com`. Shared pages
+   run other people's programs, and pages under one domain can set cookies for all of it.
+2. Fill in the names at the top of the file and apply it. Add
+   `--visitors=:8447` and `--visitors-url=https://*.share.example.com` to the relay's
+   arguments. Leave `--console` on `127.0.0.1`.
+3. Point `*.share.example.com` at the entrance. With
+   [PublicEdge](https://github.com/pillars-infra/public-edge-manager), one
+   registration covers every page and is withdrawn when the relay stops answering:
+
+   ```sh
+   edgectl service-register '*.share.example.com' --service share \
+     --probe-host health.share.example.com --probe-path /.pillars/state
+   ```
+
+   Wildcards need a PublicEdge release after 0.8.21. Any other DNS service with a
+   wildcard record works too, without the health check.
+4. Open a personal link from a phone that is not on your network.
 
 ## Security model
 
