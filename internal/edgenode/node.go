@@ -26,8 +26,9 @@ var Version = "dev"
 
 type membership struct {
 	Node           string             `json:"node"`
-	Endpoints      []string           `json:"endpoints"`
-	Authority      []byte             `json:"authority"` // relay CA certificate, DER
+	Endpoints      []string           `json:"endpoints"`         // from the invitation
+	Learned        []string           `json:"learned,omitempty"` // from the relay, tried as well
+	Authority      []byte             `json:"authority"`         // relay CA certificate, DER
 	PrivateKey     ed25519.PrivateKey `json:"privateKey"`
 	CertificatePEM []byte             `json:"certificatePem,omitempty"`
 	TokenSHA256    string             `json:"tokenSha256"` // recognises a retry of the same invitation
@@ -160,7 +161,8 @@ func (n *Node) Join(ctx context.Context, code string) (string, error) {
 		return "", err
 	}
 	var failures []error
-	for _, endpoint := range invite.Endpoints {
+	endpoints := directFirst(invite.Endpoints)
+	for _, endpoint := range endpoints {
 		response, dialErr := enrollAt(ctx, endpoint, invite, member.PrivateKey.Public().(ed25519.PublicKey))
 		if dialErr != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", endpoint, dialErr))
@@ -179,6 +181,9 @@ func (n *Node) Join(ctx context.Context, code string) (string, error) {
 		// A new network starts with nothing shared, whatever an older one had.
 		return invite.Node, writePrivate(n.file("shares.json"), sharesFile{Shares: []Share{}})
 	}
+	if slices.ContainsFunc(endpoints, isFallback) {
+		return "", fmt.Errorf("cannot reach the network, directly or as web traffic: %w", errors.Join(failures...))
+	}
 	return "", fmt.Errorf("cannot reach the network (it needs outgoing UDP, which some offices block): %w", errors.Join(failures...))
 }
 
@@ -190,10 +195,11 @@ func enrollAt(ctx context.Context, endpoint string, invite Invite, public ed2551
 	if err != nil {
 		return response, err
 	}
-	connection, err := quic.DialAddr(ctx, endpoint, config, quicClientConfig())
+	connection, hangUp, err := dialRelay(ctx, endpoint, config)
 	if err != nil {
 		return response, err
 	}
+	defer hangUp()
 	defer connection.CloseWithError(closeNormal, "")
 	stream, err := connection.OpenStreamSync(ctx)
 	if err != nil {
@@ -341,7 +347,8 @@ func (n *Node) Run(ctx context.Context) error {
 		if err != nil {
 			return nil // the owner left
 		}
-		endpoint := member.Endpoints[attempt%len(member.Endpoints)]
+		endpoints := directFirst(append(slices.Clone(member.Endpoints), member.Learned...))
+		endpoint := endpoints[attempt%len(endpoints)]
 		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint})
 		started := time.Now()
 		err = n.runSession(ctx, member, endpoint)
@@ -365,7 +372,14 @@ func (n *Node) Run(ctx context.Context) error {
 		n.Log.Warn("disconnected", "endpoint", endpoint, "error", err, "retryIn", backoff)
 		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint, Message: err.Error()})
 		if time.Since(started) > time.Minute {
-			backoff = time.Second
+			backoff, attempt = time.Second, len(endpoints)-1 // start over with a direct connection
+		}
+		if attempt%len(endpoints) < len(endpoints)-1 {
+			if n.ownerStopped(member) {
+				n.writeStatus(NodeStatus{State: "stopped"})
+				return nil
+			}
+			continue // the next address may work at once
 		}
 		if !n.waitRetry(ctx, member, backoff) {
 			n.writeStatus(NodeStatus{State: "stopped"})
@@ -434,10 +448,11 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 		return err
 	}
 	config.Certificates = []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: member.PrivateKey}}
-	connection, err := quic.DialAddr(ctx, endpoint, config, quicClientConfig())
+	connection, hangUp, err := dialRelay(ctx, endpoint, config)
 	if err != nil {
 		return err
 	}
+	defer hangUp()
 	defer connection.CloseWithError(closeNormal, "")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -478,6 +493,7 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 			if len(response.CertificatePEM) > 0 && n.saveRenewal(member, response.CertificatePEM) {
 				renew = false
 			}
+			n.learn(member, response.Endpoints)
 			previous, lastSync = current.Shares, time.Now()
 			n.writeStatus(NodeStatus{State: "connected", Endpoint: endpoint, Shares: response.Shares})
 		}
@@ -496,12 +512,28 @@ func (n *Node) saveRenewal(member membership, renewed []byte) bool {
 	if err != nil || !member.PrivateKey.Public().(ed25519.PublicKey).Equal(leaf.PublicKey) {
 		return false
 	}
+	return n.editMembership(member, func(current *membership) { current.CertificatePEM = renewed })
+}
+
+func (n *Node) editMembership(running membership, edit func(*membership)) bool {
 	// Do not write the identity back if the owner left in the meantime.
-	if current, err := n.membership(); err != nil || !current.PrivateKey.Equal(member.PrivateKey) {
+	current, err := n.membership()
+	if err != nil || !current.PrivateKey.Equal(running.PrivateKey) {
 		return false
 	}
-	member.CertificatePEM = renewed
-	return writePrivate(n.file("identity.json"), member) == nil
+	edit(&current)
+	return writePrivate(n.file("identity.json"), current) == nil
+}
+
+// learn keeps addresses that the relay got after this computer was invited. The
+// invited ones stay in use, so a wrong new address cannot cut the computer off.
+func (n *Node) learn(running membership, endpoints []string) {
+	if len(endpoints) == 0 || len(endpoints) > 16 || slices.ContainsFunc(endpoints, func(e string) bool { return checkEndpoint(e) != nil }) {
+		return
+	}
+	if current, err := n.membership(); err == nil && !slices.Equal(current.Learned, endpoints) {
+		n.editMembership(running, func(current *membership) { current.Learned = endpoints })
+	}
 }
 
 // unanswered names the shares that nothing answers on, so visitors and the

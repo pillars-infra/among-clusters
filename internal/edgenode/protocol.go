@@ -158,6 +158,8 @@ type syncResponse struct {
 	Error          string        `json:"error,omitempty"`
 	Shares         []ShareStatus `json:"shares"`
 	CertificatePEM []byte        `json:"certificatePem,omitempty"`
+	// Endpoints are the relay's current addresses, for computers invited earlier.
+	Endpoints []string `json:"endpoints,omitempty"`
 }
 
 // ShareStatus is what the relay tells the computer about one of its shares.
