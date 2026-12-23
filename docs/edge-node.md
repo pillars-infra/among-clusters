@@ -189,6 +189,10 @@ programs, so [deploy/supabase-login](../deploy/supabase-login) has one: three st
    Supabase issues no ID tokens.
 3. Under *Sign In / Providers*, turn on GitHub or another provider that does not depend on
    the first one. Keep *Confirm email* on, or anybody could claim an invited address.
+   A sign-in link by email needs no other provider: set `email: true` in `config.js`. The
+   person opens the link in the browser that asked for it. Supabase's own mail service
+   writes only to members of your Supabase organization, a few times an hour, so set up
+   your own SMTP server for anybody else.
 4. Fill in `config.js` with the project address and the publishable key, and host the
    folder over HTTPS outside the cluster of the first provider.
 5. Set the project's *Site URL* to that address, turn on the *OAuth Server* with the page's

@@ -3,5 +3,6 @@
 window.supabaseLogin = {
   url: "https://PROJECT.supabase.co",
   key: "sb_publishable_REPLACE",
-  providers: { github: "GitHub" }, // sign-in methods turned on in the project
+  providers: { github: "GitHub" }, // sign-in methods turned on in the project; {} for none
+  email: false, // true also offers a sign-in link by email
 };
