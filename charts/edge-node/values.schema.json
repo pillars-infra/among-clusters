@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["repository", "digest"],
+      "properties": {"repository": {"type": "string", "minLength": 1}, "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}}
+    },
+    "trustDomain": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"},
+    "machine": {
+      "type": "object", "additionalProperties": false, "required": ["name", "address", "port"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
+        "address": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"},
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"anyOf": [{"enum": [8445, 8447, 8448]}, {"minimum": 20000, "maximum": 20099}]}}
+      }
+    },
+    "networkAccess": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+    "pages": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "domain": {"type": "string", "pattern": "^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"},
+        "tls": {"type": "object", "additionalProperties": false, "properties": {"clusterIssuer": {"type": "string"}, "existingSecret": {"type": "string"}}},
+        "proxyImage": {"type": "string", "pattern": "^[^\\s@]+@sha256:[a-f0-9]{64}$"}
+      }
+    },
+    "storage": {"type": "object", "additionalProperties": false, "properties": {"size": {"type": "string"}, "className": {"type": "string"}}}
+  }
+}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: edge-node
+version: 0.1.0-candidate.1
+appVersion: 0.1.0-candidate.1
+description: Connect computers that are not clusters, and give people pages on them
+type: application

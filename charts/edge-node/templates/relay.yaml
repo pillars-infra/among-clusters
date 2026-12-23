@@ -1,0 +1,148 @@
+{{- $pages := .Values.pages }}
+{{- $port := .Values.machine.port }}
+{{- if $pages.enabled }}
+{{- if not $pages.domain }}{{ fail "pages.domain is needed when pages are on" }}{{ end }}
+{{- if eq (empty $pages.tls.clusterIssuer) (empty $pages.tls.existingSecret) }}{{ fail "set exactly one of pages.tls.clusterIssuer and pages.tls.existingSecret" }}{{ end }}
+{{- end }}
+{{- $selector := dict "app.kubernetes.io/name" "edge-node" "app.kubernetes.io/instance" .Release.Name }}
+{{- $labels := merge (dict "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "among-clusters") $selector }}
+{{- $name := printf "%s-relay" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- $tls := $pages.tls.existingSecret | default (printf "%s-tls" $name) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.storage.size | quote }}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - {protocol: UDP, port: {{ $port }}}
+        {{- if $pages.enabled }}
+        - {protocol: TCP, port: {{ $port }}}
+        {{- end }}
+    {{- if .Values.networkAccess.enabled }}
+    - from: [{namespaceSelector: {matchLabels: {edge-node.pillars.io/access: "true"}}}]
+      ports: [{protocol: TCP, port: 20000, endPort: 20099}]
+    {{- end }}
+  # Nothing in this pod opens a connection to anything else.
+  egress: []
+{{- if .Values.networkAccess.enabled }}
+---
+# The first approved port; the others are at the same name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- toYaml $selector | nindent 4 }}
+  ports: [{name: first-approved, protocol: TCP, port: 20000}]
+{{- end }}
+{{- if $pages.enabled }}
+{{- if $pages.tls.clusterIssuer }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  secretName: {{ $tls }}
+  dnsNames: ["*.{{ $pages.domain }}"]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $pages.tls.clusterIssuer }}}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-proxy
+  labels: {{- toYaml $labels | nindent 4 }}
+data:
+  nginx.conf: |
+{{ tpl (.Files.Get "nginx.conf") . | indent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  # The state folder has a single writer.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+      {{- if $pages.enabled }}
+      annotations: {checksum/proxy: {{ tpl (.Files.Get "nginx.conf") . | sha256sum }}}
+      {{- end }}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: {{ .Values.machine.name | quote }}}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: relay
+          image: {{ .Values.image.repository }}@{{ .Values.image.digest }}
+          command: [/node-relay]
+          args:
+            - serve
+            - --trust-domain={{ .Values.trustDomain }}
+            - --listen=:{{ $port }}
+            - --public-endpoint={{ .Values.machine.address }}:{{ $port }}
+            {{- if .Values.networkAccess.enabled }}
+            - --publish-host=$(POD_IP)
+            {{- end }}
+            {{- if $pages.enabled }}
+            - --public-endpoint=https://connect.{{ $pages.domain }}:{{ $port }}/tunnel
+            - --fallback=127.0.0.1:8448
+            - --console=127.0.0.1:8445
+            - --visitors=127.0.0.1:8447
+            - --visitors-url=https://*.{{ $pages.domain }}:{{ $port }}
+            {{- end }}
+          {{- if .Values.networkAccess.enabled }}
+          env: [{name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}]
+          {{- end }}
+          ports: [{name: edge, containerPort: {{ $port }}, hostPort: {{ $port }}, protocol: UDP}]
+          readinessProbe: {exec: {command: [/node-relay, nodes]}, periodSeconds: 30}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: "1", memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: state, mountPath: /var/lib/node-relay}]
+        {{- if $pages.enabled }}
+        - name: https
+          image: {{ $pages.proxyImage }}
+          # Reload twice a day so that a renewed certificate is picked up.
+          command: [/bin/sh, -c, "while sleep 43200; do nginx -c /etc/pages/nginx.conf -s reload; done & exec nginx -c /etc/pages/nginx.conf -g 'daemon off;'"]
+          ports: [{name: https, containerPort: {{ $port }}, hostPort: {{ $port }}, protocol: TCP}]
+          readinessProbe: {tcpSocket: {port: {{ $port }}}, periodSeconds: 30}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: "1", memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: proxy, mountPath: /etc/pages}, {name: tls, mountPath: /tls, readOnly: true}, {name: tmp, mountPath: /tmp}]
+        {{- end }}
+      volumes:
+        - {name: state, persistentVolumeClaim: {claimName: {{ $name | quote }}}}
+        {{- if $pages.enabled }}
+        - {name: proxy, configMap: {name: {{ $name }}-proxy}}
+        - {name: tls, secret: {secretName: {{ $tls }}, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+        {{- end }}

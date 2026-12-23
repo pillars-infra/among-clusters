@@ -1,0 +1,31 @@
+image:
+  repository: ghcr.io/pillars-infra/among-clusters
+  digest: ""
+# Permanent name of this network. Changing it later means inviting every computer again.
+trustDomain: ""
+# One machine with a public address carries everything.
+machine:
+  # Its kubernetes.io/hostname label.
+  name: ""
+  # The address computers dial, without a port.
+  address: ""
+  # Computers use this port over UDP; visitors use the same number over TCP.
+  port: 8449
+# Ports approved for the network have no login. When on, only namespaces labelled
+# edge-node.pillars.io/access=true reach them.
+networkAccess:
+  enabled: false
+# Web pages for named people.
+pages:
+  enabled: false
+  # A domain that holds nothing else, such as share.example.com. Point *.DOMAIN at the machine.
+  domain: ""
+  tls:
+    # A ClusterIssuer that validates by DNS, or a Secret that already covers *.DOMAIN.
+    clusterIssuer: ""
+    existingSecret: ""
+  proxyImage: docker.io/library/nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
+# Holds the relay's register and CA key. It is kept when the release is removed.
+storage:
+  size: 100Mi
+  className: ""
