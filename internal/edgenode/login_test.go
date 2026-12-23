@@ -273,8 +273,95 @@ func TestProviderOutageOnlyStopsNewSignIns(t *testing.T) {
 		t.Fatal(status)
 	}
 	for _, bad := range []LoginConfig{{Issuer: "https://idp.example"}, {ClientID: "x"}, {Issuer: "http://idp.example", ClientID: "x"}, {ClientSecret: "x"}} {
-		if _, err := newLoginProvider(bad, "https", "share.example"); err == nil {
+		if _, err := newLoginProvider(bad, "https", "share.example", "callback"); err == nil {
 			t.Error("accepted", bad)
 		}
 	}
+}
+
+func TestBackupProviderTakesOverAndHandsBack(t *testing.T) {
+	n, gate, first := startLogin(t)
+	second := startProvider(t)
+	n.stop()
+	n.config.LoginBackup = LoginConfig{Issuer: second.URL, ClientID: "pillars", ClientSecret: "TOPSECRET"}
+	n.start()
+	person, _ := n.relay.InviteVisitor("Neo", "alice", "web", "A", "a@example.com")
+	origin := strings.TrimSuffix(person.Link, "/")
+	first.as("a@example.com", true)
+	second.as("a@example.com", true)
+	// ask returns the provider a fresh browser is sent to.
+	ask := func(address string) (*browser, string) {
+		b := newBrowser(t, gate, origin)
+		_, _, header := b.do("GET", address, "")
+		return b, header.Get("Location")
+	}
+	// finish goes on from the provider and says where the browser ends.
+	finish := func(b *browser, at string, idp *provider) string { return b.follow(at, idp) }
+
+	b, at := ask("/.pillars/login")
+	if !strings.HasPrefix(at, first.URL) || finish(b, at, first) != "/" {
+		t.Fatal("the first provider was not used", at)
+	}
+	// A provider can answer and still have a broken login, so people can choose.
+	b, at = ask("/.pillars/login?switch&backup")
+	if !strings.HasPrefix(at, second.URL) || finish(b, at, second) != "/" {
+		t.Fatal("the backup cannot be chosen", at)
+	}
+
+	// The first provider goes down after it was in use, and comes back.
+	handler := first.Config.Handler
+	first.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	n.clock.advance(probeLifetime)
+	b, at = ask("/.pillars/login")
+	if !strings.HasPrefix(at, second.URL) || finish(b, at, second) != "/" {
+		t.Fatal("the backup did not take over", at)
+	}
+	second.as("stranger@example.com", true)
+	b, at = ask("/.pillars/login")
+	if end := finish(b, at, second); end != "/.pillars/enter?login="+loginRefused {
+		t.Fatal("the backup admits people who are not invited", end)
+	}
+	first.Config.Handler = handler
+	n.clock.advance(probeLifetime)
+	if _, at = ask("/.pillars/login"); !strings.HasPrefix(at, first.URL) {
+		t.Fatal("the first provider was not used again", at)
+	}
+	record, _ := os.ReadFile(filepath.Join(n.directory, "activity.jsonl"))
+	if strings.Count(string(record), "backup provider") != 3 {
+		t.Fatal(string(record))
+	}
+}
+
+func TestAnswersStayWithTheProviderThatWasAsked(t *testing.T) {
+	n, gate, first := startLogin(t)
+	second := startProvider(t)
+	n.stop()
+	n.config.LoginBackup = LoginConfig{Issuer: second.URL, ClientID: "pillars", ClientSecret: "TOPSECRET"}
+	n.start()
+	person, _ := n.relay.InviteVisitor("Neo", "alice", "web", "A", "a@example.com")
+	origin := strings.TrimSuffix(person.Link, "/")
+	first.as("a@example.com", true)
+	b := newBrowser(t, gate, origin)
+	_, _, header := b.do("GET", "/.pillars/login", "")
+	at, _ := url.Parse(header.Get("Location"))
+	query := at.Query()
+	query.Set("redirect_uri", query.Get("redirect_uri")+"/backup")
+	at.RawQuery = query.Encode()
+	if end := b.follow(at.String(), first); end != "/.pillars/enter?login="+loginFailed {
+		t.Fatal(end)
+	}
+}
+
+func TestBackupProviderNeedsItsOwnIssuer(t *testing.T) {
+	n, _, first := startLogin(t)
+	n.stop()
+	for _, bad := range []RelayConfig{{LoginBackup: n.config.Login}, {Login: n.config.Login, LoginBackup: n.config.Login}, {Login: n.config.Login, LoginBackup: LoginConfig{Issuer: "https://idp.example"}}} {
+		config := n.config
+		config.Login, config.LoginBackup = bad.Login, bad.LoginBackup
+		if relay, err := NewRelay(config); err == nil {
+			relay.socket.Close()
+			t.Error("accepted", bad.LoginBackup, first.URL)
+		}
+	}
+	n.start()
 }

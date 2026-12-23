@@ -25,12 +25,15 @@ import (
 // what is needed to finish: state, nonce and PKCE verifier are in its cookie.
 
 const (
+	backupCallback = "callback/backup"
 	loginHost      = "login" // page names always end in -RANDOM, so none is called this
 	loginAttempt   = 10 * time.Minute
 	loginLifetime  = 12 * time.Hour
 	maxLoginsKept  = 5 // browsers per person; signing in on one more ends the oldest
 	providerLimit  = 10 * time.Second
-	loginRefused   = "refused" // signed in, but not on the list
+	probeLimit     = 3 * time.Second  // how long people wait before the backup takes over
+	probeLifetime  = 15 * time.Second // how long one answer about the first provider counts
+	loginRefused   = "refused"        // signed in, but not on the list
 	loginFailed    = "failed"
 	loginUnchecked = "unverified" // the provider does not vouch for the address
 )
@@ -54,9 +57,15 @@ type loginProvider struct {
 	client   *http.Client
 	mu       sync.Mutex
 	found    *oidc.Provider
+
+	probeMu  sync.Mutex
+	probed   time.Time
+	probeErr error
 }
 
-func newLoginProvider(config LoginConfig, scheme, suffix string) (*loginProvider, error) {
+// newLoginProvider prepares a provider. Each one returns to an address of its
+// own, so an answer from one is never taken for an answer from the other.
+func newLoginProvider(config LoginConfig, scheme, suffix, callback string) (*loginProvider, error) {
 	if suffix == "" {
 		return nil, errors.New("signing in needs the page server for visitors; start the relay with --visitors")
 	}
@@ -65,7 +74,7 @@ func newLoginProvider(config LoginConfig, scheme, suffix string) (*loginProvider
 		(issuer.Scheme != "https" && (issuer.Scheme != "http" || issuer.Hostname() != "localhost")) {
 		return nil, errors.New("signing in needs an issuer that starts with https:// and a client ID")
 	}
-	return &loginProvider{config: config, callback: scheme + "://" + loginHost + "." + suffix + gatePrefix + "callback", client: &http.Client{Timeout: providerLimit}}, nil
+	return &loginProvider{config: config, callback: scheme + "://" + loginHost + "." + suffix + gatePrefix + callback, client: &http.Client{Timeout: providerLimit}}, nil
 }
 
 // discover asks the provider for its addresses when first needed, so the relay
@@ -85,6 +94,52 @@ func (l *loginProvider) discover() (*oidc.Provider, *oauth2.Config, error) {
 		RedirectURL: l.callback, Scopes: []string{oidc.ScopeOpenID, "email"}}, nil
 }
 
+// answers asks whether the provider is up. Unlike discover it does not rely on
+// what was learned earlier, because an outage starts after that.
+func (l *loginProvider) answers(now time.Time) error {
+	l.probeMu.Lock()
+	defer l.probeMu.Unlock()
+	if !l.probed.IsZero() && now.Sub(l.probed) < probeLifetime {
+		return l.probeErr
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+	defer cancel()
+	l.probed, l.probeErr = now, l.probe(ctx)
+	return l.probeErr
+}
+
+func (l *loginProvider) probe(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(l.config.Issuer, "/")+"/.well-known/openid-configuration", nil)
+	if err != nil {
+		return err
+	}
+	response, err := l.client.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("the provider answered %s", response.Status)
+	}
+	return nil
+}
+
+// chooseLogin picks the backup if the person asked for it or the first provider
+// is down.
+func (r *Relay) chooseLogin(backup bool) (*loginProvider, bool) {
+	if r.backupLogin == nil {
+		return r.login, false
+	}
+	if !backup {
+		err := r.login.answers(r.config.now())
+		if err == nil {
+			return r.login, false
+		}
+		r.config.Log.Warn("the login provider does not answer; using the backup", "error", err)
+	}
+	return r.backupLogin, true
+}
+
 func validEmail(value string) (string, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if parsed, err := mail.ParseAddress(value); err != nil || parsed.Address != value || len(value) > 254 {
@@ -94,7 +149,10 @@ func validEmail(value string) (string, error) {
 }
 
 // attempt is what the browser keeps while its user is at the provider.
-type attempt struct{ State, Nonce, Verifier string }
+type attempt struct {
+	State, Nonce, Verifier string
+	Backup                 bool // which provider was asked
+}
 
 func (r *Relay) attemptCookie() string {
 	if r.visitorScheme == "https" {
@@ -145,7 +203,9 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
-	_, config, err := r.login.discover()
+	query := request.URL.Query()
+	login, backup := r.chooseLogin(query.Has("backup"))
+	_, config, err := login.discover()
 	if err != nil {
 		r.config.Log.Error("the login provider does not answer", "error", err)
 		endLogin(w, loginFailed)
@@ -153,11 +213,11 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 	}
 	random, _ := newSecret()
 	nonce, _ := newSecret()
-	started := attempt{State: host + "." + random, Nonce: nonce, Verifier: oauth2.GenerateVerifier()}
+	started := attempt{State: host + "." + random, Nonce: nonce, Verifier: oauth2.GenerateVerifier(), Backup: backup}
 	raw, _ := json.Marshal(started)
 	r.setGateCookie(w, r.attemptCookie(), base64.RawURLEncoding.EncodeToString(raw), loginAttempt)
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(started.Verifier)}
-	if request.URL.Query().Has("switch") {
+	if query.Has("switch") {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
 	gateRedirect(w, config.AuthCodeURL(started.State, options...))
@@ -175,6 +235,9 @@ func (r *Relay) serveLoginCallback(w http.ResponseWriter, request *http.Request)
 		return
 	}
 	pass := url.Values{"state": {query.Get("state")}, "code": {query.Get("code")}}
+	if request.URL.Path == gatePrefix+backupCallback {
+		pass.Set("backup", "1")
+	}
 	gateRedirect(w, r.visitorScheme+"://"+host+"."+r.visitorSuffix+gatePrefix+"finish?"+pass.Encode())
 }
 
@@ -193,11 +256,19 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 		}
 	}
 	r.setGateCookie(w, r.attemptCookie(), "", 0)
-	if started.State == "" || !sameHash(hashSecret(started.State), hashSecret(query.Get("state"))) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" {
+	if started.State == "" || !sameHash(hashSecret(started.State), hashSecret(query.Get("state"))) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" || started.Backup != query.Has("backup") {
 		endLogin(w, loginFailed)
 		return
 	}
-	email, verified, err := r.login.redeem(request.Context(), query.Get("code"), started)
+	login, browser := r.login, describeBrowser(request.UserAgent())
+	if started.Backup {
+		if login = r.backupLogin; login == nil {
+			endLogin(w, loginFailed)
+			return
+		}
+		browser += ", backup provider"
+	}
+	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
 	if err != nil {
 		r.config.Log.Warn("a sign-in failed", "error", err)
 		endLogin(w, loginFailed)
@@ -207,7 +278,6 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 		endLogin(w, loginUnchecked)
 		return
 	}
-	browser := describeBrowser(request.UserAgent())
 	person, session, err := r.store.openLogin(host, email, browser)
 	switch {
 	case errors.Is(err, errNotInvited):
