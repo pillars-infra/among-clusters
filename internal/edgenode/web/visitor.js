@@ -4,7 +4,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
   const { h, t, call } = Pillars;
   let shown = {}, timer, looked = false;
   const draw = () => {
-    const { state, name, node, share, invitedBy, expiresAt, trouble } = shown;
+    const { state, name, node, share, invitedBy, expiresAt, trouble, backup } = shown;
     const until = expiresAt && Pillars.clock(expiresAt);
     const [title, text] = {
       loading: [t("正在读取…", "Loading…")],
@@ -27,6 +27,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       state === "invited" && h("button", { type: "button", className: "main", onclick: spend }, t(`打开 ${share}`, `Open ${share}`)),
       state === "invited" && h("p", { className: "quiet small" }, t("打开后，这条链接只在这个浏览器有效。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "After that, the link works only in this browser. The computer's owner and the operator can see your name, which pages you open and when.")),
       ["sign-in", "refused", "unverified", "failed"].includes(state) && h("button", { type: "button", className: "main", onclick: () => Pillars.visitorLogin(state !== "sign-in") }, state === "sign-in" ? t("登录", "Sign in") : t("重新登录", "Sign in again")),
+      backup && ["sign-in", "refused", "unverified", "failed"].includes(state) && h("button", { type: "button", onclick: () => Pillars.visitorLogin(state !== "sign-in", true) }, t("用备用方式登录", "Use the backup sign-in")),
       trouble && h("p", { className: "note warn", role: "alert" }, t("没有成功，请再试一次。", "That did not work. Try again."))));
   };
   const show = (next) => { shown = next; draw(); };
@@ -45,11 +46,14 @@ Pillars.visitor = (root, { secret, enter, because }) => {
     } catch { show({ state: "unknown" }); }
     if (!secret && !["closed", "sign-in"].includes(shown.state)) timer = setTimeout(check, 4000);
   };
-  if (["refused", "unverified", "failed"].includes(because)) show({ state: because });
+  if (["refused", "unverified", "failed"].includes(because)) {
+    show({ state: because });
+    Pillars.visitorState().then(({ backup }) => backup && show({ state: because, backup })).catch(() => {});
+  }
   else { show({ state: "loading" }); check(); }
   return { check };
 };
-Pillars.visitorLogin = (again) => location.assign(`/.pillars/login${again ? "?switch" : ""}`);
+Pillars.visitorLogin = (again, backup) => location.assign(`/.pillars/login?${[again && "switch", backup && "backup"].filter(Boolean).join("&")}`);
 Pillars.visitorState = async () => (await fetch("/.pillars/state")).json();
 if (document.querySelector("#app")?.dataset.page === "visitor") {
   const entering = location.pathname === "/.pillars/enter";

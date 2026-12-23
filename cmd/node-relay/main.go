@@ -113,6 +113,8 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	fallback := flags.String("fallback", "", "TCP address for computers whose network blocks UDP, such as 127.0.0.1:8448; empty is off")
 	issuer := flags.String("login-issuer", "", "OpenID Connect provider for visitors invited by email; empty is off")
 	clientID := flags.String("login-client-id", "", "client ID at that provider; its secret comes from NODE_RELAY_LOGIN_SECRET")
+	backupIssuer := flags.String("login-backup-issuer", "", "second provider, used while the first does not answer; empty is off")
+	backupClientID := flags.String("login-backup-client-id", "", "client ID at the second provider; its secret comes from NODE_RELAY_LOGIN_BACKUP_SECRET")
 	notifyLanguage := flags.String("notify-language", "en", "language of notifications: en or zh")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
@@ -125,8 +127,9 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
-		Login:     edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
-		NotifyURL: os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
+		Login:       edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
+		LoginBackup: edgenode.LoginConfig{Issuer: *backupIssuer, ClientID: *backupClientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_BACKUP_SECRET")},
+		NotifyURL:   os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {

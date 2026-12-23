@@ -71,6 +71,7 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("GET "+gatePrefix+"state", r.serveGateState)
 	mux.HandleFunc("GET "+gatePrefix+"login", r.serveLoginStart)
 	mux.HandleFunc("GET "+gatePrefix+"callback", r.serveLoginCallback)
+	mux.HandleFunc("GET "+gatePrefix+backupCallback, r.serveLoginCallback)
 	mux.HandleFunc("GET "+gatePrefix+"finish", r.serveLoginFinish)
 	mux.HandleFunc(gatePrefix, http.NotFound)
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -171,7 +172,7 @@ func (r *Relay) pageState(grant Grant) string {
 func (r *Relay) serveGateState(w http.ResponseWriter, request *http.Request) {
 	person, grant, ok := r.admitted(request)
 	if !ok {
-		reply(w, http.StatusOK, map[string]any{"state": r.outsideState(request)})
+		reply(w, http.StatusOK, map[string]any{"state": r.outsideState(request), "backup": r.backupLogin != nil})
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"state": r.pageState(grant), "name": person.Name, "node": grant.Node, "share": grant.Share, "expiresAt": grant.ExpiresAt})

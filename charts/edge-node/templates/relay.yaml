@@ -4,6 +4,10 @@
 {{- if not $pages.domain }}{{ fail "pages.domain is needed when pages are on" }}{{ end }}
 {{- if eq (empty $pages.tls.clusterIssuer) (empty $pages.tls.existingSecret) }}{{ fail "set exactly one of pages.tls.clusterIssuer and pages.tls.existingSecret" }}{{ end }}
 {{- end }}
+{{- $login := $pages.login }}
+{{- if and $login.issuer (not $pages.enabled) }}{{ fail "pages.login needs pages.enabled" }}{{ end }}
+{{- if and $login.issuer (not (and $login.clientID $login.existingSecret)) }}{{ fail "pages.login needs clientID and existingSecret" }}{{ end }}
+{{- if and $login.backupIssuer (not (and $login.issuer $login.backupClientID)) }}{{ fail "pages.login.backupIssuer needs issuer and backupClientID" }}{{ end }}
 {{- $selector := dict "app.kubernetes.io/name" "edge-node" "app.kubernetes.io/instance" .Release.Name }}
 {{- $labels := merge (dict "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "among-clusters") $selector }}
 {{- $name := printf "%s-relay" .Release.Name | trunc 63 | trimSuffix "-" }}
@@ -40,8 +44,18 @@ spec:
     - from: [{namespaceSelector: {matchLabels: {edge-node.pillars.io/access: "true"}}}]
       ports: [{protocol: TCP, port: 20000, endPort: 20099}]
     {{- end }}
+  {{- if $login.issuer }}
+  # Only for signing in: names, and the providers. Policies cannot name a host.
+  egress:
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]}
+        - ipBlock: {cidr: "::/0", except: ["fc00::/7", "fe80::/10"]}
+      ports: [{protocol: TCP, port: 443}]
+  {{- else }}
   # Nothing in this pod opens a connection to anything else.
   egress: []
+  {{- end }}
 {{- if .Values.networkAccess.enabled }}
 ---
 # The first approved port; the others are at the same name.
@@ -120,8 +134,25 @@ spec:
             - --visitors=127.0.0.1:8447
             - --visitors-url=https://*.{{ $pages.domain }}:{{ $port }}
             {{- end }}
-          {{- if .Values.networkAccess.enabled }}
-          env: [{name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}]
+            {{- if $login.issuer }}
+            - --login-issuer={{ $login.issuer }}
+            - --login-client-id={{ $login.clientID }}
+            {{- end }}
+            {{- if $login.backupIssuer }}
+            - --login-backup-issuer={{ $login.backupIssuer }}
+            - --login-backup-client-id={{ $login.backupClientID }}
+            {{- end }}
+          {{- if or .Values.networkAccess.enabled $login.issuer }}
+          env:
+            {{- if .Values.networkAccess.enabled }}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            {{- end }}
+            {{- if $login.issuer }}
+            - {name: NODE_RELAY_LOGIN_SECRET, valueFrom: {secretKeyRef: {name: {{ $login.existingSecret }}, key: login}}}
+            {{- end }}
+            {{- if $login.backupIssuer }}
+            - {name: NODE_RELAY_LOGIN_BACKUP_SECRET, valueFrom: {secretKeyRef: {name: {{ $login.existingSecret }}, key: login-backup}}}
+            {{- end }}
           {{- end }}
           ports: [{name: edge, containerPort: {{ $port }}, hostPort: {{ $port }}, protocol: UDP}]
           readinessProbe: {exec: {command: [/node-relay, nodes]}, periodSeconds: 30}

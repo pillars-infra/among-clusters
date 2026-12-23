@@ -136,7 +136,70 @@ Keycloak or Dex, on as many as five browsers.
 - The shared program gets the person's name, never the provider's answer or the session.
 - Anyone who knows a page's address can see that it asks for sign-in.
 - The relay needs outgoing HTTPS to the provider, which the supplied NetworkPolicy
-  blocks. If the provider is down, only new sign-ins fail.
+  blocks. If the provider is down, only new sign-ins fail, unless there is a backup.
+
+### A backup provider
+
+A second provider keeps sign-in working while the first is down. Choose one that shares
+nothing with the first: another operator, another cluster, another domain.
+
+```sh
+NODE_RELAY_LOGIN_SECRET=... NODE_RELAY_LOGIN_BACKUP_SECRET=... node-relay serve ... \
+  --login-issuer https://idp.example --login-client-id ID \
+  --login-backup-issuer https://PROJECT.supabase.co/auth/v1 --login-backup-client-id ID
+```
+
+- Its return address is `https://login.share.example/.pillars/callback/backup`.
+- The relay checks the first provider when somebody signs in, at most every 15 seconds,
+  and sends people to the backup while it does not answer. They return to the first
+  provider by themselves once it does.
+- A provider can answer while its login is broken. The sign-in page therefore also has a
+  button for the backup.
+- Both providers decide who owns an email address, so protect the backup like the first.
+- Nothing is copied between them. To shut a person out, remove them in the relay, or
+  disable the account at both providers.
+- The history marks sign-ins that used the backup.
+
+With the Helm chart, put both client secrets in a Secret with the keys `login` and
+`login-backup`, and set `pages.login`:
+
+```yaml
+pages:
+  login:
+    issuer: https://idp.example
+    clientID: ID
+    backupIssuer: https://PROJECT.supabase.co/auth/v1
+    backupClientID: ID
+    existingSecret: relay-login
+```
+
+The return addresses then carry the chart's port, such as
+`https://login.share.example:8449/.pillars/callback`. The relay may then open connections
+to public addresses on port 443, because a NetworkPolicy cannot name a host. A provider at
+a private address stays blocked.
+
+### Supabase as a provider
+
+A hosted Supabase project can be either provider. Supabase has no sign-in page for other
+programs, so [deploy/supabase-login](../deploy/supabase-login) has one: three static files.
+
+1. Use a paid project. Supabase pauses free projects after a week with little activity,
+   which is what a backup normally looks like.
+2. Under *JWT signing keys*, switch to an asymmetric key (ES256 or RS256). Without it
+   Supabase issues no ID tokens.
+3. Under *Sign In / Providers*, turn on GitHub or another provider that does not depend on
+   the first one. Keep *Confirm email* on, or anybody could claim an invited address.
+   A sign-in link by email needs no other provider: set `email: true` in `config.js`. The
+   person opens the link in the browser that asked for it. Supabase's own mail service
+   writes only to members of your Supabase organization, a few times an hour, so set up
+   your own SMTP server for anybody else.
+4. Fill in `config.js` with the project address and the publishable key, and host the
+   folder over HTTPS outside the cluster of the first provider.
+5. Set the project's *Site URL* to that address, turn on the *OAuth Server* with the page's
+   path as authorization path, and register a confidential client with the return address
+   above. Supabase accepts only `https` there, so it cannot be tried with `*.localhost`.
+6. Start the relay with the issuer `https://PROJECT.supabase.co/auth/v1`, stop or block the
+   first provider once, and sign in.
 
 ## Networks that block UDP
 

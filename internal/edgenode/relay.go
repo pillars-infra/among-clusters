@@ -34,6 +34,7 @@ type RelayConfig struct {
 	Fallback       string      // TCP address for computers whose network blocks UDP; empty is off
 	NotifyURL      string      // chat webhook that hears what operators should act on; a secret
 	Login          LoginConfig // lets visitors sign in instead of using a personal link
+	LoginBackup    LoginConfig // takes over while Login does not answer
 	NotifyLanguage string      // en (default) or zh
 	PublishHost    string      // address approved services listen on
 	PublishFrom    int
@@ -90,6 +91,7 @@ type Relay struct {
 	visitorScheme string
 	visitorSuffix string
 	login         *loginProvider // nil when off
+	backupLogin   *loginProvider // used while login does not answer; nil when off
 }
 
 func NewRelay(config RelayConfig) (*Relay, error) {
@@ -149,8 +151,19 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	r.operators = newSignins("pillars_console", config.now)
 	r.visitorScheme, r.visitorSuffix = visitorScheme, visitorSuffix
 	if config.Login != (LoginConfig{}) {
-		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix); err != nil {
+		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix, "callback"); err != nil {
 			return nil, err
+		}
+	}
+	if config.LoginBackup != (LoginConfig{}) {
+		if r.login == nil {
+			return nil, errors.New("a backup login provider needs a first one; set --login-issuer")
+		}
+		if config.LoginBackup.Issuer == config.Login.Issuer {
+			return nil, errors.New("the backup login provider must have an issuer of its own")
+		}
+		if r.backupLogin, err = newLoginProvider(config.LoginBackup, visitorScheme, visitorSuffix, backupCallback); err != nil {
+			return nil, fmt.Errorf("backup: %w", err)
 		}
 	}
 	r.life, r.stop = context.WithCancel(context.Background())
