@@ -198,6 +198,30 @@ certificate, an HTTPS entrance and a route to the relay's page port.
    wildcard record works too, without the health check.
 4. Open a personal link from a phone that is not on your network.
 
+#### Without a Gateway
+
+Use [deploy/edge-node/pages.yaml](../deploy/edge-node/pages.yaml) instead when no
+Gateway is reachable from the internet, or when the one you have carries websites that
+should not share an entrance with other people's programs. It runs a second relay with
+its own register, an HTTPS proxy beside it, and one port on one machine: TCP for
+visitors, UDP for computers.
+
+1. Fill in the names at the top of the file. Check first that TCP and UDP 8449 on that
+   machine are reachable from outside your network.
+2. Apply it, then add one DNS record: `*.share.example.com` to the machine's address.
+   Pages are at `https://NAME.share.example.com:8449`.
+3. From outside, check that a name nobody approved shows no page, and that ports 8445,
+   8447 and 8448 do not answer.
+
+```sh
+kubectl -n edge-node-pages exec deploy/relay -c relay -- /node-relay invite --node alice-mac
+kubectl -n edge-node-pages scale deploy/relay --replicas=0   # switch every page off
+```
+
+Computers and approvals are not shared with the relay from `relay.yaml`. The port in
+the address is the price of not sharing an entrance; networks that allow only port 443
+cannot open these pages.
+
 ## Security model
 
 - Both sides use TLS 1.3 over QUIC. A computer is identified by a key that never
