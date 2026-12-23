@@ -1,6 +1,7 @@
 package edgenode
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"net/http"
@@ -28,12 +29,17 @@ func pageHeaders(w http.ResponseWriter) {
 	header.Set("X-Robots-Tag", "noindex")
 }
 
-func servePage(w http.ResponseWriter, status int, name string) {
+func servePage(w http.ResponseWriter, status int, name string) { servePageState(w, status, name, "") }
+
+// servePageState also tells the page's script why it is shown. state is always
+// one of this package's own words.
+func servePageState(w http.ResponseWriter, status int, name, state string) {
 	content, err := webFiles.ReadFile("web/" + name)
 	if err != nil {
 		http.Error(w, "page missing", http.StatusInternalServerError)
 		return
 	}
+	content = bytes.Replace(content, []byte(`data-state=""`), []byte(`data-state="`+state+`"`), 1)
 	pageHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

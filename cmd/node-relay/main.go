@@ -123,6 +123,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	for _, part := range []func(context.Context) error{relay.ServeAdmin, relay.ServePages} {
 		go func() {
 			if err := part(ctx); err != nil {

@@ -170,9 +170,8 @@ func (r *Relay) serveGateState(w http.ResponseWriter, request *http.Request) {
 
 // explain answers a page load with a readable page and anything else briefly.
 func explain(w http.ResponseWriter, request *http.Request, status int, state string) {
-	w.Header().Set("X-Pillars-State", state)
 	if request.Method == http.MethodGet && strings.Contains(request.Header.Get("Accept"), "text/html") {
-		servePage(w, status, "visitor.html")
+		servePageState(w, status, "visitor.html", state)
 		return
 	}
 	replyError(w, status, errors.New(state))
