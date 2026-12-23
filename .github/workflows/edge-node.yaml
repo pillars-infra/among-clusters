@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -26,6 +26,10 @@ jobs:
         with: {go-version: "1.25.x", cache: true}
       - run: go test -count=3 ./internal/edgenode
       - run: go build ./cmd/node
+      # No hosted macOS machines: check on Linux that the program and its tests compile for it.
+      - if: runner.os == 'Linux'
+        env: {GOOS: darwin, GOARCH: arm64, CGO_ENABLED: "0"}
+        run: go vet ./internal/edgenode ./cmd/node
   nat:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
