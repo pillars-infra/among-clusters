@@ -20,6 +20,7 @@ const (
 	byOperator = "operator"
 	byComputer = "computer"
 	byVisitor  = "visitor"
+	byRelay    = "relay"
 )
 
 // Event is one line of the relay's record of who did what. It never holds page
@@ -152,5 +153,8 @@ func (r *Relay) record(by, actor, action, node, share, detail string) {
 	event := Event{At: r.config.now().UTC(), By: by, Actor: actor, Action: action, Node: node, Share: share, Detail: detail}
 	if err := r.activity.add(event); err != nil {
 		r.config.Log.Error("cannot save activity", "action", action, "error", err)
+	}
+	if r.notify != nil {
+		r.notify.tell(event)
 	}
 }

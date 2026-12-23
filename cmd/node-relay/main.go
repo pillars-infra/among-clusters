@@ -36,6 +36,9 @@ Web pages, when serve runs with --console and --visitors:
   node-relay relink-visitor --id ID     replace a link, for example for a new phone
   node-relay remove-visitor --id ID
 
+serve posts requests and ending approvals to the Slack-compatible webhook in the
+environment variable NODE_RELAY_NOTIFY_URL, if it is set.
+
 All commands use --state (default /var/lib/node-relay). Results are JSON.
 `
 
@@ -107,6 +110,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	trust := flags.String("trust-domain", "", "permanent name of this network")
 	listen := flags.String("listen", ":8444", "UDP address to accept computers on")
 	fallback := flags.String("fallback", "", "TCP address for computers whose network blocks UDP, such as 127.0.0.1:8448; empty is off")
+	notifyLanguage := flags.String("notify-language", "en", "language of notifications: en or zh")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
 	to := flags.Int("publish-to", 20099, "last port for approved services")
@@ -118,6 +122,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
+		NotifyURL: os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {

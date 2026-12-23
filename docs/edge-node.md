@@ -118,6 +118,24 @@ node-relay serve ... --public-endpoint relay.example:8444 \
   their version supports it. Older ones keep using UDP.
 - It is slower on connections that lose packets, because both layers send again.
 
+## Notifications
+
+Set the environment variable `NODE_RELAY_NOTIFY_URL` to a webhook that accepts
+Slack's `{"text": ...}` format, and the relay posts there when
+
+- a computer asks to share something,
+- an approval has a quarter of its time left (at most a day),
+- a second browser tries to use somebody's link.
+
+`--notify-language zh` switches the text to Chinese. Each message also carries the
+event as JSON for other tools. The same event is sent at most once in ten minutes. A
+chat service that is down never delays the relay: after three tries the message is
+dropped and logged. The address usually contains a credential, so keep it in a Secret;
+the relay does not log it. Messages never contain invitation codes or visitor links.
+
+In Kubernetes, the supplied NetworkPolicy blocks all outgoing connections. Allow the
+webhook's address before you turn this on.
+
 ## Run a relay in Kubernetes
 
 [deploy/edge-node/relay.yaml](../deploy/edge-node/relay.yaml) runs one relay on one

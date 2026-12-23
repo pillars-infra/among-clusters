@@ -35,6 +35,7 @@ type Grant struct {
 	Target    string    `json:"target"`
 	Port      int       `json:"port,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	RemindAt  time.Time `json:"remindAt,omitzero"`
 	Access    string    `json:"access,omitempty"` // empty means AccessNetwork, as in older state files
 	Host      string    `json:"host,omitempty"`   // first label of the web address, for AccessPeople
 }
