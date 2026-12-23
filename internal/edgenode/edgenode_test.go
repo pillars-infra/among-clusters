@@ -187,7 +187,7 @@ func (n *network) approved(node *Node, name, target string) string {
 		n.t.Fatal(err)
 	}
 	eventually(n.t, "share request", func() bool { return n.shareState(name, "web") == "pending" })
-	grant, err := n.relay.Approve(name, "web", target, 0, time.Hour)
+	grant, err := n.relay.Approve(name, "web", target, "", 0, time.Hour)
 	if err != nil {
 		n.t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestBothSidesMustAgreeBeforeTrafficFlows(t *testing.T) {
 	node := n.join("alice")
 	n.run(node)
 	eventually(t, "connection", func() bool { v := n.relay.Nodes(); return len(v) == 1 && v[0].Online })
-	if _, err := n.relay.Approve("alice", "web", target, 0, time.Hour); err == nil {
+	if _, err := n.relay.Approve("alice", "web", target, "", 0, time.Hour); err == nil {
 		t.Fatal("operator published something the owner never offered")
 	}
 	address := net.JoinHostPort("127.0.0.1", itoa(n.config.PublishFrom))
@@ -216,10 +216,10 @@ func TestBothSidesMustAgreeBeforeTrafficFlows(t *testing.T) {
 	if echo(address, []byte("early")) == nil {
 		t.Fatal("reachable before approval")
 	}
-	if _, err := n.relay.Approve("alice", "web", "127.0.0.1:1", 0, time.Hour); err == nil {
+	if _, err := n.relay.Approve("alice", "web", "127.0.0.1:1", "", 0, time.Hour); err == nil {
 		t.Fatal("approved a target other than the reviewed one")
 	}
-	if _, err := n.relay.Approve("alice", "web", target, 0, time.Hour); err != nil {
+	if _, err := n.relay.Approve("alice", "web", target, "", 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := echo(address, bytes.Repeat([]byte("0123456789abcdef"), 1<<18)); err != nil { // 4 MiB each way
@@ -321,7 +321,7 @@ func TestWithdrawExpiryAndTargetChangeCutLiveConnections(t *testing.T) {
 	if echo(address, []byte("moved")) == nil {
 		t.Fatal("approval followed the share to another target")
 	}
-	if _, err := n.relay.Approve("alice", "web", other, 0, time.Hour); err != nil {
+	if _, err := n.relay.Approve("alice", "web", other, "", 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	live = open(t, address)

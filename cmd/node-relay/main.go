@@ -26,6 +26,15 @@ const usage = `node-relay lets invited computers offer approved services to this
   node-relay approve --node NAME --share NAME --target IP:PORT [--for 24h] [--port N]
   node-relay withdraw --node NAME --share NAME
   node-relay revoke --node NAME
+  node-relay pause | resume             close every share at once, or open them again
+  node-relay activity                   who did what, newest first
+
+Web pages, when serve runs with --console and --visitors:
+  node-relay signin --name PERSON       one-time link to the operator console
+  node-relay approve --access people --node NAME --share NAME --target IP:PORT
+  node-relay invite-visitor --node NAME --share NAME --name PERSON
+  node-relay relink-visitor --id ID     replace a link, for example for a new phone
+  node-relay remove-visitor --id ID
 
 All commands use --state (default /var/lib/node-relay). Results are JSON.
 `
@@ -50,7 +59,9 @@ func run(args []string) error {
 	if action == "serve" {
 		return serve(ctx, flags, state, args[1:])
 	}
-	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}}
+	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"},
+		"pause": {}, "resume": {}, "activity": {}, "signin": {"name"},
+		"invite-visitor": {"node", "share", "name"}, "relink-visitor": {"id"}, "remove-visitor": {"id"}}
 	needs, known := required[action]
 	if !known {
 		return fmt.Errorf("unknown command %q; run node-relay help", action)
@@ -60,6 +71,9 @@ func run(args []string) error {
 	flags.StringVar(&input.Share, "share", "", "service name")
 	flags.StringVar(&input.Target, "target", "", "the target you reviewed in the nodes output")
 	flags.IntVar(&input.Port, "port", 0, "port to open; 0 chooses a free one")
+	flags.StringVar(&input.Access, "access", "", "network (a port without a login) or people (a web page for named visitors)")
+	flags.StringVar(&input.Name, "name", "", "a person's name")
+	flags.StringVar(&input.ID, "id", "", "visitor ID from the nodes output")
 	ttl := flags.Duration("for", 24*time.Hour, "how long this stays valid")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -95,20 +109,28 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
 	to := flags.Int("publish-to", 20099, "last port for approved services")
+	console := flags.String("console", "", "address for the operator console, such as 127.0.0.1:8445; empty is off")
+	consoleURL := flags.String("console-url", "http://localhost:8445", "address operators open; https unless it is on this computer")
+	visitors := flags.String("visitors", "", "address for pages shared with named people, such as 127.0.0.1:8447; empty is off")
+	visitorsURL := flags.String("visitors-url", "http://*.localhost:8447", "address visitors open, with * for the page; https unless it is on this computer")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints,
-		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
+		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
+		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
-	go func() {
-		if err := relay.ServeAdmin(ctx); err != nil {
-			cancel(err)
-		}
-	}()
+	defer cancel(nil)
+	for _, part := range []func(context.Context) error{relay.ServeAdmin, relay.ServePages} {
+		go func() {
+			if err := part(ctx); err != nil {
+				cancel(err)
+			}
+		}()
+	}
 	err = relay.Serve(ctx)
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause

@@ -33,9 +33,16 @@ type Grant struct {
 	Node      string    `json:"node"`
 	Share     string    `json:"share"`
 	Target    string    `json:"target"`
-	Port      int       `json:"port"`
+	Port      int       `json:"port,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	Access    string    `json:"access,omitempty"` // empty means AccessNetwork, as in older state files
+	Host      string    `json:"host,omitempty"`   // first label of the web address, for AccessPeople
 }
+
+const (
+	AccessNetwork = "network" // a port without a login, for programs in the network
+	AccessPeople  = "people"  // a web page for named visitors only
+)
 
 func grantKey(node, share string) string { return node + "/" + share }
 
@@ -46,6 +53,8 @@ type relayState struct {
 	Invites      map[string]inviteRecord `json:"invites"` // by node name
 	Nodes        map[string]nodeRecord   `json:"nodes"`   // revoked nodes are deleted
 	Grants       map[string]Grant        `json:"grants"`
+	Visitors     map[string]visitor      `json:"visitors,omitempty"` // by visitor ID
+	Paused       bool                    `json:"paused,omitempty"`
 }
 
 // store is the single writer of the relay's durable decisions.
@@ -82,6 +91,9 @@ func openStore(directory, trustDomain string, now func() time.Time) (*store, err
 	}
 	if s.state.Grants == nil {
 		s.state.Grants = map[string]Grant{}
+	}
+	if s.state.Visitors == nil {
+		s.state.Visitors = map[string]visitor{}
 	}
 	s.authority, err = x509.ParseCertificate(s.state.AuthorityDER)
 	return s, err
@@ -181,9 +193,15 @@ func (s *store) putGrant(grant Grant) error {
 	}
 	key := grantKey(grant.Node, grant.Share)
 	previous, existed := s.state.Grants[key]
+	visitors := s.state.Visitors
+	// Renewing keeps the people on the list. Anything else starts an empty one.
+	if !existed || !s.now().Before(previous.ExpiresAt) || previous.Host != grant.Host || previous.Target != grant.Target {
+		s.state.Visitors = visitorsExcept(visitors, func(v visitor) bool { return grantKey(v.Node, v.Share) == key })
+	}
 	s.state.Grants[key] = grant
 	err := writePrivate(s.path, s.state)
 	if err != nil {
+		s.state.Visitors = visitors
 		if existed {
 			s.state.Grants[key] = previous
 		} else {
@@ -203,6 +221,7 @@ func (s *store) deleteGrant(node, share string) error {
 		return fmt.Errorf("%s has no approval to withdraw", key)
 	}
 	delete(s.state.Grants, key)
+	s.state.Visitors = visitorsExcept(s.state.Visitors, func(v visitor) bool { return grantKey(v.Node, v.Share) == key })
 	return writePrivate(s.path, s.state)
 }
 
@@ -221,7 +240,47 @@ func (s *store) revoke(node string) error {
 			delete(s.state.Grants, key)
 		}
 	}
+	s.state.Visitors = visitorsExcept(s.state.Visitors, func(v visitor) bool { return v.Node == node })
 	return writePrivate(s.path, s.state)
+}
+
+// setPaused keeps a pause in memory even if saving it fails, because stopping
+// must always work. Resuming needs the change to be saved.
+func (s *store) setPaused(paused bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.state.Paused
+	s.state.Paused = paused
+	err := writePrivate(s.path, s.state)
+	if err != nil && !paused {
+		s.state.Paused = previous
+	}
+	return err
+}
+
+func (s *store) paused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Paused
+}
+
+// InviteView is an invitation that nobody has used yet.
+type InviteView struct {
+	Node      string    `json:"node"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+func (s *store) openInvites() []InviteView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	open := []InviteView{}
+	for node, invite := range s.state.Invites {
+		if len(invite.UsedBy) == 0 && s.now().Before(invite.ExpiresAt) {
+			open = append(open, InviteView{Node: node, ExpiresAt: invite.ExpiresAt})
+		}
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].Node < open[j].Node })
+	return open
 }
 
 func (s *store) grant(node, share string) (Grant, bool) {

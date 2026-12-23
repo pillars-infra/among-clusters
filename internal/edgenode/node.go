@@ -274,6 +274,7 @@ func (n *Node) Leave() error {
 
 type LocalView struct {
 	Joined bool       `json:"joined"`
+	Down   []string   `json:"down,omitempty"` // shares whose service does not answer
 	Node   string     `json:"node,omitempty"`
 	Shares []Share    `json:"shares"`
 	Status NodeStatus `json:"status"`
@@ -293,7 +294,7 @@ func (n *Node) View() (LocalView, error) {
 	if err != nil {
 		return view, err
 	}
-	view.Shares = shares.Shares
+	view.Shares, view.Down = shares.Shares, unanswered(context.Background(), shares.Shares)
 	var status NodeStatus
 	if readJSON(n.file("status.json"), &status) == nil {
 		// A process that died without a final update must not look connected.
@@ -463,7 +464,7 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 		}
 		active.keepOnly(current.Shares)
 		if lastSync.IsZero() || !slices.Equal(previous, current.Shares) || time.Since(lastSync) >= n.heartbeat {
-			response, syncErr := syncOnce(ctx, connection, syncRequest{Shares: current.Shares, Platform: runtime.GOOS + "/" + runtime.GOARCH, Version: Version, Renew: renew})
+			response, syncErr := syncOnce(ctx, connection, syncRequest{Shares: current.Shares, Platform: runtime.GOOS + "/" + runtime.GOARCH, Version: Version, Renew: renew, Down: unanswered(ctx, current.Shares)})
 			if syncErr != nil {
 				// Prefer the relay's close reason, for example that this computer was removed.
 				if cause := context.Cause(connection.Context()); cause != nil {
@@ -501,6 +502,33 @@ func (n *Node) saveRenewal(member membership, renewed []byte) bool {
 	}
 	member.CertificatePEM = renewed
 	return writePrivate(n.file("identity.json"), member) == nil
+}
+
+// unanswered names the shares that nothing answers on, so visitors and the
+// operator hear that a program is not running instead of guessing.
+func unanswered(ctx context.Context, shares []Share) []string {
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	failed := make([]bool, len(shares))
+	var wait sync.WaitGroup
+	for i, share := range shares {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			connection, err := (&net.Dialer{}).DialContext(ctx, "tcp", share.Target)
+			if failed[i] = err != nil; err == nil {
+				connection.Close()
+			}
+		}()
+	}
+	wait.Wait()
+	var names []string
+	for i, share := range shares {
+		if failed[i] {
+			names = append(names, share.Name)
+		}
+	}
+	return names
 }
 
 func syncOnce(ctx context.Context, connection *quic.Conn, request syncRequest) (syncResponse, error) {
