@@ -4,7 +4,7 @@ Pillars.console = (root) => {
   const { h, t, call, dialog, latch, wire, ago, left, clock, size } = Pillars;
   const open = new Set(); // shares whose requests are shown
   const requests = new Map();
-  let allActivity = false, now = Date.now(), view;
+  let allActivity = false, canLogin = false, now = Date.now(), view;
 
   const act = async (action, body, done) => {
     try { await call(`/api/${action}`, body); if (done) Pillars.toast(done); } catch (error) { Pillars.toast(Pillars.explain(error)); }
@@ -32,6 +32,13 @@ Pillars.console = (root) => {
   });
 
   const showLink = (person, node, share) => {
+    if (person.email) {
+      const address = h("textarea", { readOnly: true, rows: 2, "aria-label": t("页面地址", "Page address") }, person.link);
+      return { title: t(`把地址发给 ${person.name}`, `Send the address to ${person.name}`), body: [
+        h("p", {}, t(`${person.name} 用 ${person.email} 登录后就能打开，可以换设备。别人拿到地址也打不开。`, `${person.name} opens it by signing in as ${person.email}, on any device. The address alone is no use to others.`)),
+        address, h("button", { type: "button", className: "main", onclick: () => Pillars.copy(person.link, address) }, t("复制地址", "Copy address")),
+        h("p", { className: "quiet small" }, t(`到 ${clock(person.expiresAt)} 为止，每次登录保持 12 小时。`, `Until ${clock(person.expiresAt)}. Each sign-in lasts 12 hours.`))] };
+    }
     const field = h("textarea", { readOnly: true, rows: 3, "aria-label": t("访问链接", "Visitor link") }, person.link);
     return { title: t(`${person.name} 的链接`, `${person.name}'s link`), body: [
       h("p", {}, t(`只发给 ${person.name}。第一个打开它的浏览器会被记住，转发给别人就打不开了。`, `Send it only to ${person.name}. The first browser that opens it is remembered, so forwarding it later does not work.`)),
@@ -41,10 +48,11 @@ Pillars.console = (root) => {
   };
   const inviteVisitor = (node, share) => ({
     title: t(`让谁打开 ${share}？`, `Who may open ${share}?`),
-    body: h("label", {}, t("姓名", "Name"), h("input", { type: "text", name: "name", required: true, autofocus: true, maxLength: 40, autocomplete: "off", placeholder: t("例如：李雷", "For example: Alice") }), h("small", {}, t("一人一条链接，这样能看到是谁在看，也能单独收回。", "One link per person, so you can see who is watching and take back one link at a time."))),
+    body: [h("label", {}, t("姓名", "Name"), h("input", { type: "text", name: "name", required: true, autofocus: true, maxLength: 40, autocomplete: "off", placeholder: t("例如：李雷", "For example: Alice") }), h("small", {}, t("一人一条链接，这样能看到是谁在看，也能单独收回。", "One link per person, so you can see who is watching and take back one link at a time."))),
+      canLogin && h("label", {}, t("邮箱（可不填）", "Email (optional)"), h("input", { type: "email", name: "email", maxLength: 254, autocomplete: "off", placeholder: "alice@example.com" }), h("small", {}, t("填了邮箱，对方要用它登录公司账号才能打开；不填就用专属链接。", "With an email, the person signs in with that account. Without one, they get a personal link.")))],
     action: t("生成链接", "Create link"),
     cancel: t("以后再说", "Later"),
-    submit: async (form) => { const person = await call("/api/invite-visitor", { node, share, name: form.get("name") }); view.refresh(); return showLink(person, node, share); },
+    submit: async (form) => { const person = await call("/api/invite-visitor", { node, share, name: form.get("name"), email: form.get("email") || "" }); view.refresh(); return showLink(person, node, share); },
   });
   const approve = (node, share, people) => {
     const renewing = share.state === "approved";
@@ -72,11 +80,11 @@ Pillars.console = (root) => {
 
   const personRow = (node, share, person, live) => h("li", {},
     h("span", { className: live && person.state === "watching" ? "dot on" : "dot" }),
-    h("span", {}, h("b", {}, person.name), h("span", { className: "quiet small" },
-      person.state === "unopened" ? t("还没打开链接", "has not opened the link") :
+    h("span", {}, h("b", {}, person.name), h("span", { className: "quiet small" }, person.email && `${person.email} · `,
+      person.state === "unopened" ? person.email ? t("还没登录", "has not signed in") : t("还没打开链接", "has not opened the link") :
         [live && person.state === "watching" ? t("正在看", "watching now") : person.lastSeen ? t(`${ago(person.lastSeen, now)}看过`, `seen ${ago(person.lastSeen, now)}`) : t("已打开", "opened"), person.browser, `${person.requests} ${t("次请求", "requests")}`, size(person.bytes)].filter(Boolean).join(" · "))),
     h("span", { className: "row" },
-      h("button", { type: "button", className: "plain", "data-key": `relink-${person.id}`, onclick: () => dialog({ title: t(`给 ${person.name} 换新链接？`, `New link for ${person.name}?`), body: h("p", {}, t("旧链接和正在使用的浏览器会立即失效。换手机或换电脑时用这个。", "The old link and the browser that used it stop working at once. Use this when they change device.")), action: t("换新链接", "Create new link"), submit: async () => { const next = await call("/api/relink-visitor", { id: person.id }); view.refresh(); return showLink(next, node.name, share.name); } }) }, t("换链接", "New link")),
+      !(person.email && person.state === "unopened") && h("button", { type: "button", className: "plain", "data-key": `relink-${person.id}`, onclick: () => dialog({ title: person.email ? t(`让 ${person.name} 重新登录？`, `Sign ${person.name} out?`) : t(`给 ${person.name} 换新链接？`, `New link for ${person.name}?`), body: h("p", {}, person.email ? t("所有设备立即退出，需要重新登录才能打开。设备丢失时用这个。", "Every device is signed out at once and must sign in again. Use this when a device is lost.") : t("旧链接和正在使用的浏览器会立即失效。换手机或换电脑时用这个。", "The old link and the browser that used it stop working at once. Use this when they change device.")), action: person.email ? t("全部退出", "Sign out") : t("换新链接", "Create new link"), submit: async () => { const next = await call("/api/relink-visitor", { id: person.id }); view.refresh(); return showLink(next, node.name, share.name); } }) }, person.email ? t("退出登录", "Sign out") : t("换链接", "New link")),
       h("button", { type: "button", className: "plain", "data-key": `remove-${person.id}`, onclick: () => act("remove-visitor", { id: person.id }, t(`${person.name} 已不能访问`, `${person.name} no longer has access`)) }, t("收回", "Remove"))));
 
   const requestTable = (id) => {
@@ -134,9 +142,12 @@ Pillars.console = (root) => {
       resumed: [`${who} 恢复了全部分享`, `${who} resumed everything`],
       "visitor-invited": [`${who} 邀请 ${detail} 查看 ${share}`, `${who} invited ${detail} to ${share}`],
       "visitor-relinked": [`${who} 给 ${detail} 换了 ${share} 的链接`, `${who} made a new ${share} link for ${detail}`],
+      "visitor-signed-out": [`${who} 让 ${detail} 在所有设备上退出了 ${share}`, `${who} signed ${detail} out of ${share} on every device`],
       "visitor-removed": [`${who} 收回了 ${detail} 对 ${share} 的访问`, `${who} removed ${detail} from ${share}`],
       "link-opened": [`${who} 打开了 ${share} 的链接（${detail}）`, `${who} opened the ${share} link (${detail})`],
       "link-refused": [`有人想用另一个浏览器打开 ${who} 的 ${share} 链接，已拦下（${detail}）`, `Blocked another browser from using ${who}'s ${share} link (${detail})`],
+      "signed-in": [`${who} 登录后打开了 ${share}（${detail}）`, `${who} signed in to ${share} (${detail})`],
+      "login-refused": [`${who} 想打开 ${share}，但不在名单里（${detail}）`, `${who} tried to open ${share} but is not on the list (${detail})`],
       visit: [`${who} 开始看 ${share}`, `${who} started viewing ${share}`],
       "too-many-events": [`${who} 产生的事件太多，一小时内不再记录`, `${who} caused too many events; not recording more this hour`],
       "signin-link": [`为 ${who} 生成了登录链接`, `Sign-in link created for ${who}`],
@@ -160,6 +171,7 @@ Pillars.console = (root) => {
     if (problem?.status === 401) return signedOut();
     if (!state) return root.replaceChildren(h("main", { className: "center" }, h("p", {}, problem ? Pillars.explain(problem) : t("正在读取…", "Loading…"))));
     now = new Date(state.now).getTime();
+    canLogin = state.login;
     const shares = state.nodes.flatMap((node) => node.shares.map((share) => ({ node, share })));
     const waiting = shares.filter(({ share }) => share.state === "pending" || share.state === "changed"), rest = shares.filter((item) => !waiting.includes(item));
     document.title = waiting.length ? `(${waiting.length}) Pillars` : "Pillars"; // visible while another tab is in front

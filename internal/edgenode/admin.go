@@ -25,8 +25,9 @@ type AdminRequest struct {
 	Port       int    `json:"port,omitempty"`
 	TTLSeconds int64  `json:"ttlSeconds,omitempty"`
 	Access     string `json:"access,omitempty"`
-	Name       string `json:"name,omitempty"` // a person's name
-	ID         string `json:"id,omitempty"`   // a visitor
+	Name       string `json:"name,omitempty"`  // a person's name
+	Email      string `json:"email,omitempty"` // the person signs in with it
+	ID         string `json:"id,omitempty"`    // a visitor
 }
 
 func (r *Relay) ServeAdmin(ctx context.Context) error {

@@ -40,7 +40,7 @@ button.plain { border-color: transparent; background: none; padding-inline: 10px
 button.plain:hover { color: var(--ink); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid var(--open); outline-offset: 2px; }
-input[type=text], textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--off); border-radius: 8px; background: var(--ground); font-size: 16px; }
+input[type=text], input[type=email], textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--off); border-radius: 8px; background: var(--ground); font-size: 16px; }
 textarea { min-height: 104px; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: inherit; resize: vertical; }
 label { display: grid; gap: 6px; font-weight: 600; }
 label small, .hint { font-size: 14px; font-weight: 400; color: var(--quiet); }

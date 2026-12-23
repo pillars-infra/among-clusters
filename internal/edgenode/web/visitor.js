@@ -15,6 +15,10 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       offline: [t(`${node} 现在不在线`, `${node} is offline`), t("那台电脑可能睡眠或断网了。连上后，这个页面会自动打开。", "That computer may be asleep or disconnected. This page opens by itself when it returns.")],
       withdrawn: [t("对方停止了分享", "The owner stopped sharing"), t(`${node} 的主人关闭了 ${share}。重新分享后，这个页面会自动打开。`, `The owner of ${node} closed ${share}. This page opens by itself if they share it again.`)],
       "not-running": [t(`${share} 还没有运行`, `${share} is not running`), t(`${node} 在线，但上面的程序没有启动。你可以提醒对方，启动后这个页面会自动打开。`, `${node} is online but the program on it is not started. You can remind its owner. This page opens by itself when it runs.`)],
+      "sign-in": [t("请先登录", "Sign in to continue"), t("请用收到邀请的那个邮箱登录。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "Use the account with the email address that was invited. The computer's owner and the operator can see your name, which pages you open and when.")],
+      refused: [t("这个账号不在名单里", "This account is not on the list"), t("登录成功了，但邀请用的是另一个邮箱。请换一个账号，或者请邀请你的人加上这个邮箱。", "You signed in, but the invitation is for another email address. Use another account, or ask the person who invited you to add this one.")],
+      unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("你的账号系统没有确认这个邮箱属于你。请先在那里完成邮箱验证，再回来登录。", "Your account provider has not confirmed that this address is yours. Verify it there, then sign in again.")],
+      failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。如果一直不行，请告诉邀请你的人。", "Try again. If it keeps failing, tell the person who invited you.")],
       ready: [t("正在打开…", "Opening…")],
       "not-a-page": [t(`${share} 不是网页`, `${share} is not a web page`), t("那个地址有程序在运行，但它没有返回网页。请告诉邀请你的人检查端口。", "A program answers there, but not with a web page. Ask the person who invited you to check the port.")],
     }[state] || [t("暂时打不开", "Cannot open this right now"), t("请稍后刷新。", "Reload in a moment.")];
@@ -22,6 +26,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       h("h1", {}, title), text && h("p", {}, text),
       state === "invited" && h("button", { type: "button", className: "main", onclick: spend }, t(`打开 ${share}`, `Open ${share}`)),
       state === "invited" && h("p", { className: "quiet small" }, t("打开后，这条链接只在这个浏览器有效。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "After that, the link works only in this browser. The computer's owner and the operator can see your name, which pages you open and when.")),
+      ["sign-in", "refused", "unverified", "failed"].includes(state) && h("button", { type: "button", className: "main", onclick: () => Pillars.visitorLogin(state !== "sign-in") }, state === "sign-in" ? t("登录", "Sign in") : t("重新登录", "Sign in again")),
       trouble && h("p", { className: "note warn", role: "alert" }, t("没有成功，请再试一次。", "That did not work. Try again."))));
   };
   const show = (next) => { shown = next; draw(); };
@@ -38,16 +43,17 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       looked = true; // wait once before reloading, whatever the reason was
       show(next.state === "ready" ? { ...next, state: because || "offline" } : next);
     } catch { show({ state: "unknown" }); }
-    if (!secret && shown.state !== "closed") timer = setTimeout(check, 4000);
+    if (!secret && !["closed", "sign-in"].includes(shown.state)) timer = setTimeout(check, 4000);
   };
-  show({ state: "loading" });
-  check();
+  if (["refused", "unverified", "failed"].includes(because)) show({ state: because });
+  else { show({ state: "loading" }); check(); }
   return { check };
 };
+Pillars.visitorLogin = (again) => location.assign(`/.pillars/login${again ? "?switch" : ""}`);
 Pillars.visitorState = async () => (await fetch("/.pillars/state")).json();
 if (document.querySelector("#app")?.dataset.page === "visitor") {
   const entering = location.pathname === "/.pillars/enter";
   const secret = entering ? location.hash.slice(1) : "";
   if (secret) history.replaceState(null, "", location.pathname);
-  Pillars.visitor(document.querySelector("#app"), { secret, because: document.querySelector("#app").dataset.state, enter: () => (entering ? location.replace("/") : location.reload()) });
+  Pillars.visitor(document.querySelector("#app"), { secret, because: (entering && new URLSearchParams(location.search).get("login")) || document.querySelector("#app").dataset.state, enter: () => (entering ? location.replace("/") : location.reload()) });
 }

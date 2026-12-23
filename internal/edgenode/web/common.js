@@ -108,6 +108,8 @@ const Pillars = {};
     [/already connected to this network/, "这个名字已经有一台电脑在用，请换个名字或先移除它。"],
     [/is offline; approve/, "电脑不在线，等它连上后再批准。"],
     [/review it again/, "对方刚改了地址，请核对新地址后再批准。"],
+    [/is already invited as/, "这个邮箱已经在名单里了。"],
+    [/not an email address/, "邮箱地址不对，请检查一下。"],
     [/already has a link/, "这个人已经有链接了，请在名单里为他换新链接。"],
     [/lowercase letters/, "名称只能用小写字母、数字和连字符，最多 40 个字符。"],
     [/1-40 characters/, "姓名需要 1 到 40 个字符。"],
