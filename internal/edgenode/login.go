@@ -1,0 +1,305 @@
+package edgenode
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+// Visitors invited by email sign in with an OpenID Connect provider. A provider
+// accepts only registered return addresses, but every shared page has its own
+// host name. So the provider always returns to loginHost, which passes the
+// answer on to the page that asked. Only the browser that started there holds
+// what is needed to finish: state, nonce and PKCE verifier are in its cookie.
+
+const (
+	loginHost      = "login" // page names always end in -RANDOM, so none is called this
+	loginAttempt   = 10 * time.Minute
+	loginLifetime  = 12 * time.Hour
+	maxLoginsKept  = 5 // browsers per person; signing in on one more ends the oldest
+	providerLimit  = 10 * time.Second
+	loginRefused   = "refused" // signed in, but not on the list
+	loginFailed    = "failed"
+	loginUnchecked = "unverified" // the provider does not vouch for the address
+)
+
+// LoginConfig names the OpenID Connect provider. It is off without an issuer.
+type LoginConfig struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+}
+
+// loginSession is one browser of a visitor who signed in.
+type loginSession struct {
+	Hash      []byte    `json:"hash"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type loginProvider struct {
+	config   LoginConfig
+	callback string
+	client   *http.Client
+	mu       sync.Mutex
+	found    *oidc.Provider
+}
+
+func newLoginProvider(config LoginConfig, scheme, suffix string) (*loginProvider, error) {
+	if suffix == "" {
+		return nil, errors.New("signing in needs the page server for visitors; start the relay with --visitors")
+	}
+	issuer, err := url.Parse(config.Issuer)
+	if err != nil || issuer.Host == "" || config.ClientID == "" ||
+		(issuer.Scheme != "https" && (issuer.Scheme != "http" || issuer.Hostname() != "localhost")) {
+		return nil, errors.New("signing in needs an issuer that starts with https:// and a client ID")
+	}
+	return &loginProvider{config: config, callback: scheme + "://" + loginHost + "." + suffix + gatePrefix + "callback", client: &http.Client{Timeout: providerLimit}}, nil
+}
+
+// discover asks the provider for its addresses when first needed, so the relay
+// starts, and everything else works, while the provider is down.
+func (l *loginProvider) discover() (*oidc.Provider, *oauth2.Config, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.found == nil {
+		// The provider keeps this context to refresh its keys later.
+		found, err := oidc.NewProvider(oidc.ClientContext(context.Background(), l.client), l.config.Issuer)
+		if err != nil {
+			return nil, nil, err
+		}
+		l.found = found
+	}
+	return l.found, &oauth2.Config{ClientID: l.config.ClientID, ClientSecret: l.config.ClientSecret, Endpoint: l.found.Endpoint(),
+		RedirectURL: l.callback, Scopes: []string{oidc.ScopeOpenID, "email"}}, nil
+}
+
+func validEmail(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if parsed, err := mail.ParseAddress(value); err != nil || parsed.Address != value || len(value) > 254 {
+		return "", errors.New("this is not an email address")
+	}
+	return value, nil
+}
+
+// attempt is what the browser keeps while its user is at the provider.
+type attempt struct{ State, Nonce, Verifier string }
+
+func (r *Relay) attemptCookie() string {
+	if r.visitorScheme == "https" {
+		return "__Host-pillars_login" // so that other shared pages cannot set it
+	}
+	return "pillars_login"
+}
+
+func (r *Relay) setGateCookie(w http.ResponseWriter, name, value string, age time.Duration) {
+	seconds := int(age / time.Second)
+	if value == "" {
+		seconds = -1
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: r.visitorScheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: seconds})
+}
+
+func gateRedirect(w http.ResponseWriter, target string) {
+	pageHeaders(w)
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+func endLogin(w http.ResponseWriter, result string) {
+	gateRedirect(w, gatePrefix+"enter?login="+result)
+}
+
+// signinPage reports whether people can sign in at this address.
+func (r *Relay) signinPage(host string) bool {
+	if r.login == nil {
+		return false
+	}
+	_, _, ok := r.store.findVisitor(host, func(v visitor) bool { return v.Email != "" })
+	return ok
+}
+
+// outsideState is what a browser without access hears.
+func (r *Relay) outsideState(request *http.Request) string {
+	if r.signinPage(r.pageName(request)) {
+		return "sign-in"
+	}
+	return "closed"
+}
+
+func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
+	host := r.pageName(request)
+	if !r.signinPage(host) {
+		explain(w, request, http.StatusNotFound, "closed")
+		return
+	}
+	_, config, err := r.login.discover()
+	if err != nil {
+		r.config.Log.Error("the login provider does not answer", "error", err)
+		endLogin(w, loginFailed)
+		return
+	}
+	random, _ := newSecret()
+	nonce, _ := newSecret()
+	started := attempt{State: host + "." + random, Nonce: nonce, Verifier: oauth2.GenerateVerifier()}
+	raw, _ := json.Marshal(started)
+	r.setGateCookie(w, r.attemptCookie(), base64.RawURLEncoding.EncodeToString(raw), loginAttempt)
+	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(started.Verifier)}
+	if request.URL.Query().Has("switch") {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+	}
+	gateRedirect(w, config.AuthCodeURL(started.State, options...))
+}
+
+// serveLoginCallback only passes the answer on. The page it goes to is served by
+// this relay, never by the shared program, and cannot use an answer it did not
+// ask for.
+func (r *Relay) serveLoginCallback(w http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	host, _, _ := strings.Cut(query.Get("state"), ".")
+	if r.pageName(request) != loginHost || !r.signinPage(host) {
+		explain(w, request, http.StatusNotFound, "closed")
+		return
+	}
+	pass := url.Values{"state": {query.Get("state")}, "code": {query.Get("code")}}
+	gateRedirect(w, r.visitorScheme+"://"+host+"."+r.visitorSuffix+gatePrefix+"finish?"+pass.Encode())
+}
+
+func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
+	if r.login == nil {
+		http.NotFound(w, request)
+		return
+	}
+	// Always answered with a redirect: scripts of the shared page could read the
+	// address of a page that stays open.
+	host, query := r.pageName(request), request.URL.Query()
+	var started attempt
+	if cookie, err := request.Cookie(r.attemptCookie()); err == nil {
+		if raw, decodeErr := base64.RawURLEncoding.DecodeString(cookie.Value); decodeErr == nil {
+			_ = json.Unmarshal(raw, &started)
+		}
+	}
+	r.setGateCookie(w, r.attemptCookie(), "", 0)
+	if started.State == "" || !sameHash(hashSecret(started.State), hashSecret(query.Get("state"))) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" {
+		endLogin(w, loginFailed)
+		return
+	}
+	email, verified, err := r.login.redeem(request.Context(), query.Get("code"), started)
+	if err != nil {
+		r.config.Log.Warn("a sign-in failed", "error", err)
+		endLogin(w, loginFailed)
+		return
+	}
+	if !verified {
+		endLogin(w, loginUnchecked)
+		return
+	}
+	browser := describeBrowser(request.UserAgent())
+	person, session, err := r.store.openLogin(host, email, browser)
+	switch {
+	case errors.Is(err, errNotInvited):
+		if _, grant, ok := r.store.findVisitor(host, func(visitor) bool { return true }); ok {
+			r.record(byVisitor, email, "login-refused", grant.Node, grant.Share, browser)
+		}
+		endLogin(w, loginRefused)
+	case err != nil:
+		r.config.Log.Error("cannot save a sign-in", "error", err)
+		endLogin(w, loginFailed)
+	default:
+		r.setGateCookie(w, r.gateCookie(), session, loginLifetime)
+		r.record(byVisitor, person.Name, "signed-in", person.Node, person.Share, browser)
+		gateRedirect(w, "/")
+	}
+}
+
+func (l *loginProvider) redeem(ctx context.Context, code string, started attempt) (email string, verified bool, err error) {
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, l.client), providerLimit)
+	defer cancel()
+	provider, config, err := l.discover()
+	if err != nil {
+		return "", false, err
+	}
+	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(started.Verifier))
+	if err != nil {
+		var refused *oauth2.RetrieveError
+		if errors.As(err, &refused) {
+			err = fmt.Errorf("the provider refused the code: %s", clip(refused.ErrorCode))
+		}
+		return "", false, err
+	}
+	raw, ok := token.Extra("id_token").(string)
+	if !ok {
+		return "", false, errors.New("the provider sent no ID token")
+	}
+	identity, err := provider.Verifier(&oidc.Config{ClientID: l.config.ClientID}).Verify(ctx, raw)
+	if err != nil {
+		return "", false, err
+	}
+	if identity.Nonce != started.Nonce {
+		return "", false, errors.New("the ID token belongs to another sign-in")
+	}
+	var claims struct {
+		Email    string `json:"email"`
+		Verified bool   `json:"email_verified"`
+	}
+	if err = identity.Claims(&claims); err != nil {
+		return "", false, err
+	}
+	email, err = validEmail(claims.Email)
+	return email, claims.Verified && err == nil, nil
+}
+
+var errNotInvited = errors.New("this account is not on the list")
+
+func (s *store) openLogin(host, email, browser string) (visitor, string, error) {
+	person, _, ok := s.findVisitor(host, func(v visitor) bool { return v.Email != "" && v.Email == email })
+	if !ok {
+		return visitor{}, "", errNotInvited
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.state.Visitors[person.ID]
+	if !ok {
+		return visitor{}, "", errNotInvited // removed in the meantime
+	}
+	previous := current
+	session, hash := newSecret()
+	now := s.now().UTC()
+	logins := slices.DeleteFunc(slices.Clone(current.Logins), func(l loginSession) bool { return !now.Before(l.ExpiresAt) })
+	logins = append(logins, loginSession{Hash: hash, ExpiresAt: now.Add(loginLifetime)})
+	current.Logins, current.Browser = logins[max(0, len(logins)-maxLoginsKept):], browser
+	if current.OpenedAt == nil {
+		current.OpenedAt = &now
+	}
+	s.state.Visitors[current.ID] = current
+	if err := writePrivate(s.path, s.state); err != nil {
+		s.state.Visitors[current.ID] = previous
+		return visitor{}, "", err
+	}
+	return current, session, nil
+}
+
+// sessionEnd says until when a cookie admits this person. Without a time limit
+// of its own, it lasts as long as the approval.
+func (v visitor) sessionEnd(hash []byte, grant Grant) (time.Time, bool) {
+	if sameHash(v.SessionHash, hash) {
+		return grant.ExpiresAt, true
+	}
+	for _, login := range v.Logins {
+		if sameHash(login.Hash, hash) {
+			return login.ExpiresAt, true
+		}
+	}
+	return time.Time{}, false
+}

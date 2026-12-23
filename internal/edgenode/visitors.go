@@ -29,16 +29,18 @@ const (
 // visitor is one named person allowed to open one approved web page. The link
 // works once: the first browser that opens it is the only one it admits.
 type visitor struct {
-	ID          string     `json:"id"`
-	Node        string     `json:"node"`
-	Share       string     `json:"share"`
-	Name        string     `json:"name"`
-	LinkHash    []byte     `json:"linkHash"`
-	SessionHash []byte     `json:"sessionHash,omitempty"`
-	Browser     string     `json:"browser,omitempty"`
-	InvitedBy   string     `json:"invitedBy"`
-	InvitedAt   time.Time  `json:"invitedAt"`
-	OpenedAt    *time.Time `json:"openedAt,omitempty"`
+	ID          string         `json:"id"`
+	Node        string         `json:"node"`
+	Share       string         `json:"share"`
+	Name        string         `json:"name"`
+	LinkHash    []byte         `json:"linkHash,omitempty"`
+	Email       string         `json:"email,omitempty"` // signs in with this address instead of a secret link
+	Logins      []loginSession `json:"logins,omitempty"`
+	SessionHash []byte         `json:"sessionHash,omitempty"`
+	Browser     string         `json:"browser,omitempty"`
+	InvitedBy   string         `json:"invitedBy"`
+	InvitedAt   time.Time      `json:"invitedAt"`
+	OpenedAt    *time.Time     `json:"openedAt,omitempty"`
 }
 
 func visitorsExcept(all map[string]visitor, drop func(visitor) bool) map[string]visitor {
@@ -89,10 +91,15 @@ func (s *store) activePeopleGrantLocked(node, share string) (Grant, error) {
 	return grant, nil
 }
 
-func (s *store) addVisitor(node, share, name, invitedBy string) (visitor, string, Grant, error) {
+func (s *store) addVisitor(node, share, name, email, invitedBy string) (visitor, string, Grant, error) {
 	name, err := validPersonName(name)
 	if err != nil {
 		return visitor{}, "", Grant{}, err
+	}
+	if email != "" {
+		if email, err = validEmail(email); err != nil {
+			return visitor{}, "", Grant{}, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,6 +114,9 @@ func (s *store) addVisitor(node, share, name, invitedBy string) (visitor, string
 			if strings.EqualFold(other.Name, name) {
 				return visitor{}, "", Grant{}, fmt.Errorf("%s already has a link; make a new link for them instead", other.Name)
 			}
+			if email != "" && other.Email == email {
+				return visitor{}, "", Grant{}, fmt.Errorf("%s is already invited as %s", email, other.Name)
+			}
 		}
 	}
 	if count >= maxVisitorsPerShare {
@@ -114,7 +124,10 @@ func (s *store) addVisitor(node, share, name, invitedBy string) (visitor, string
 	}
 	id, _ := newSecret()
 	link, hash := newSecret()
-	added := visitor{ID: id[:12], Node: node, Share: share, Name: name, LinkHash: hash, InvitedBy: invitedBy, InvitedAt: s.now().UTC()}
+	if email != "" {
+		link, hash = "", nil
+	}
+	added := visitor{ID: id[:12], Node: node, Share: share, Name: name, Email: email, LinkHash: hash, InvitedBy: invitedBy, InvitedAt: s.now().UTC()}
 	previous := s.state.Visitors
 	s.state.Visitors = maps.Clone(previous)
 	s.state.Visitors[added.ID] = added
@@ -124,7 +137,7 @@ func (s *store) addVisitor(node, share, name, invitedBy string) (visitor, string
 	return added, link, grant, err
 }
 
-// relinkVisitor replaces a link. The old link and the browser that used it stop
+// relinkVisitor replaces a link, or signs a person with an email address out. The old link and the browser that used it stop
 // working even if saving fails.
 func (s *store) relinkVisitor(id string) (visitor, string, Grant, error) {
 	s.mu.Lock()
@@ -138,6 +151,10 @@ func (s *store) relinkVisitor(id string) (visitor, string, Grant, error) {
 		return visitor{}, "", Grant{}, err
 	}
 	link, hash := newSecret()
+	if current.Email != "" {
+		link, hash = "", nil
+	}
+	current.Logins = nil
 	current.LinkHash, current.SessionHash, current.OpenedAt, current.Browser = hash, nil, nil, ""
 	s.state.Visitors[id] = current
 	return current, link, grant, writePrivate(s.path, s.state)
@@ -352,6 +369,7 @@ func (s *store) visitorIDs() map[string]bool {
 type VisitorView struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
+	Email     string     `json:"email,omitempty"`
 	State     string     `json:"state"` // unopened, watching or away
 	Browser   string     `json:"browser,omitempty"`
 	InvitedBy string     `json:"invitedBy"`
@@ -365,11 +383,11 @@ func (r *Relay) visitorViews(node, share string) []VisitorView {
 	views := []VisitorView{}
 	for _, item := range r.store.visitors(node, share) {
 		use, watching := r.visits.use(item.ID, r.config.now())
-		view := VisitorView{ID: item.ID, Name: item.Name, State: "away", Browser: item.Browser, InvitedBy: item.InvitedBy, InvitedAt: item.InvitedAt, Requests: use.Requests, Bytes: use.Bytes}
+		view := VisitorView{ID: item.ID, Name: item.Name, Email: item.Email, State: "away", Browser: item.Browser, InvitedBy: item.InvitedBy, InvitedAt: item.InvitedAt, Requests: use.Requests, Bytes: use.Bytes}
 		if !use.LastSeen.IsZero() {
 			view.LastSeen = &use.LastSeen
 		}
-		if len(item.SessionHash) == 0 {
+		if item.OpenedAt == nil {
 			view.State = "unopened"
 		} else if watching {
 			view.State = "watching"
@@ -383,16 +401,24 @@ func (r *Relay) visitorViews(node, share string) []VisitorView {
 type VisitorLink struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	Email     string    `json:"email,omitempty"`
 	Link      string    `json:"link"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (r *Relay) visitorLink(person visitor, secret string, grant Grant) VisitorLink {
-	return VisitorLink{ID: person.ID, Name: person.Name, Link: r.visitorAddress(grant) + gatePrefix + "enter#" + secret, ExpiresAt: grant.ExpiresAt}
+	link := VisitorLink{ID: person.ID, Name: person.Name, Email: person.Email, Link: r.visitorAddress(grant) + "/", ExpiresAt: grant.ExpiresAt}
+	if person.Email == "" {
+		link.Link += strings.TrimPrefix(gatePrefix, "/") + "enter#" + secret
+	}
+	return link
 }
 
-func (r *Relay) InviteVisitor(actor, node, share, name string) (VisitorLink, error) {
-	person, secret, grant, err := r.store.addVisitor(node, share, name, actor)
+func (r *Relay) InviteVisitor(actor, node, share, name, email string) (VisitorLink, error) {
+	if email != "" && r.login == nil {
+		return VisitorLink{}, errors.New("inviting by email is off; start the relay with --login-issuer")
+	}
+	person, secret, grant, err := r.store.addVisitor(node, share, name, email, actor)
 	if err != nil {
 		return VisitorLink{}, err
 	}

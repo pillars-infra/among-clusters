@@ -32,7 +32,7 @@ const usage = `node-relay lets invited computers offer approved services to this
 Web pages, when serve runs with --console and --visitors:
   node-relay signin --name PERSON       one-time link to the operator console
   node-relay approve --access people --node NAME --share NAME --target IP:PORT
-  node-relay invite-visitor --node NAME --share NAME --name PERSON
+  node-relay invite-visitor --node NAME --share NAME --name PERSON [--email ADDRESS]
   node-relay relink-visitor --id ID     replace a link, for example for a new phone
   node-relay remove-visitor --id ID
 
@@ -76,6 +76,7 @@ func run(args []string) error {
 	flags.IntVar(&input.Port, "port", 0, "port to open; 0 chooses a free one")
 	flags.StringVar(&input.Access, "access", "", "network (a port without a login) or people (a web page for named visitors)")
 	flags.StringVar(&input.Name, "name", "", "a person's name")
+	flags.StringVar(&input.Email, "email", "", "the person signs in with this address instead of a personal link")
 	flags.StringVar(&input.ID, "id", "", "visitor ID from the nodes output")
 	ttl := flags.Duration("for", 24*time.Hour, "how long this stays valid")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -110,6 +111,8 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	trust := flags.String("trust-domain", "", "permanent name of this network")
 	listen := flags.String("listen", ":8444", "UDP address to accept computers on")
 	fallback := flags.String("fallback", "", "TCP address for computers whose network blocks UDP, such as 127.0.0.1:8448; empty is off")
+	issuer := flags.String("login-issuer", "", "OpenID Connect provider for visitors invited by email; empty is off")
+	clientID := flags.String("login-client-id", "", "client ID at that provider; its secret comes from NODE_RELAY_LOGIN_SECRET")
 	notifyLanguage := flags.String("notify-language", "en", "language of notifications: en or zh")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
@@ -122,6 +125,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
+		Login:     edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
 		NotifyURL: os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})

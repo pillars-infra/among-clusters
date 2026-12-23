@@ -29,12 +29,13 @@ const (
 type RelayConfig struct {
 	Directory      string
 	TrustDomain    string
-	Listen         string   // UDP address computers dial
-	Endpoints      []string // public HOST:PORT values, and https:// addresses of the fallback
-	Fallback       string   // TCP address for computers whose network blocks UDP; empty is off
-	NotifyURL      string   // chat webhook that hears what operators should act on; a secret
-	NotifyLanguage string   // en (default) or zh
-	PublishHost    string   // address approved services listen on
+	Listen         string      // UDP address computers dial
+	Endpoints      []string    // public HOST:PORT values, and https:// addresses of the fallback
+	Fallback       string      // TCP address for computers whose network blocks UDP; empty is off
+	NotifyURL      string      // chat webhook that hears what operators should act on; a secret
+	Login          LoginConfig // lets visitors sign in instead of using a personal link
+	NotifyLanguage string      // en (default) or zh
+	PublishHost    string      // address approved services listen on
 	PublishFrom    int
 	PublishTo      int
 	Console        string // TCP address of the operator's web console; empty is off
@@ -88,6 +89,7 @@ type Relay struct {
 	operators     *signins
 	visitorScheme string
 	visitorSuffix string
+	login         *loginProvider // nil when off
 }
 
 func NewRelay(config RelayConfig) (*Relay, error) {
@@ -146,6 +148,11 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	r.visits = openVisitBook(config.Directory)
 	r.operators = newSignins("pillars_console", config.now)
 	r.visitorScheme, r.visitorSuffix = visitorScheme, visitorSuffix
+	if config.Login != (LoginConfig{}) {
+		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix); err != nil {
+			return nil, err
+		}
+	}
 	r.life, r.stop = context.WithCancel(context.Background())
 	if _, err = r.certificate(nil); err != nil {
 		return nil, err

@@ -69,6 +69,9 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("POST "+gatePrefix+"look", func(w http.ResponseWriter, request *http.Request) { r.serveLink(w, request, false) })
 	mux.HandleFunc("POST "+gatePrefix+"open", func(w http.ResponseWriter, request *http.Request) { r.serveLink(w, request, true) })
 	mux.HandleFunc("GET "+gatePrefix+"state", r.serveGateState)
+	mux.HandleFunc("GET "+gatePrefix+"login", r.serveLoginStart)
+	mux.HandleFunc("GET "+gatePrefix+"callback", r.serveLoginCallback)
+	mux.HandleFunc("GET "+gatePrefix+"finish", r.serveLoginFinish)
 	mux.HandleFunc(gatePrefix, http.NotFound)
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if strings.HasPrefix(request.URL.Path, gatePrefix) {
@@ -121,8 +124,7 @@ func (r *Relay) serveLink(w http.ResponseWriter, request *http.Request, spend bo
 			return
 		default:
 			view["state"] = "open"
-			http.SetCookie(w, &http.Cookie{Name: r.gateCookie(), Value: session, Path: "/", HttpOnly: true, Secure: r.visitorScheme == "https",
-				SameSite: http.SameSiteLaxMode, MaxAge: int(MaxGrantTTL / time.Second)})
+			r.setGateCookie(w, r.gateCookie(), session, MaxGrantTTL)
 			r.record(byVisitor, person.Name, "link-opened", person.Node, person.Share, describeBrowser(request.UserAgent()))
 		}
 	}
@@ -130,12 +132,19 @@ func (r *Relay) serveLink(w http.ResponseWriter, request *http.Request, spend bo
 }
 
 func (r *Relay) admitted(request *http.Request) (visitor, Grant, bool) {
+	person, grant, _, ok := r.admittedUntil(request)
+	return person, grant, ok
+}
+
+func (r *Relay) admittedUntil(request *http.Request) (visitor, Grant, time.Time, bool) {
 	cookie, err := request.Cookie(r.gateCookie())
 	if err != nil {
-		return visitor{}, Grant{}, false
+		return visitor{}, Grant{}, time.Time{}, false
 	}
 	hash := hashSecret(cookie.Value)
-	return r.store.findVisitor(r.pageName(request), func(v visitor) bool { return sameHash(v.SessionHash, hash) })
+	person, grant, ok := r.store.findVisitor(r.pageName(request), func(v visitor) bool { _, found := v.sessionEnd(hash, Grant{}); return found })
+	end, _ := person.sessionEnd(hash, grant)
+	return person, grant, end, ok && r.config.now().Before(end)
 }
 
 // pageState says why a page can or cannot be opened, in words visitor.js explains.
@@ -162,7 +171,7 @@ func (r *Relay) pageState(grant Grant) string {
 func (r *Relay) serveGateState(w http.ResponseWriter, request *http.Request) {
 	person, grant, ok := r.admitted(request)
 	if !ok {
-		reply(w, http.StatusOK, map[string]any{"state": "closed"})
+		reply(w, http.StatusOK, map[string]any{"state": r.outsideState(request)})
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"state": r.pageState(grant), "name": person.Name, "node": grant.Node, "share": grant.Share, "expiresAt": grant.ExpiresAt})
@@ -178,9 +187,9 @@ func explain(w http.ResponseWriter, request *http.Request, status int, state str
 }
 
 func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
-	person, grant, ok := r.admitted(request)
+	person, grant, until, ok := r.admittedUntil(request)
 	if !ok {
-		explain(w, request, http.StatusUnauthorized, "closed")
+		explain(w, request, http.StatusUnauthorized, r.outsideState(request))
 		return
 	}
 	// Pages of different computers share a parent domain, so the browser sends
@@ -197,9 +206,9 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusServiceUnavailable, state)
 		return
 	}
-	ctx, cancel := context.WithCancel(request.Context())
-	defer cancel()
 	started := r.config.now()
+	ctx, cancel := context.WithTimeout(request.Context(), until.Sub(started))
+	defer cancel()
 	newVisit, end := r.visits.begin(person.ID, started, cancel)
 	counted := &countingWriter{ResponseWriter: w}
 	path := request.URL.Path // the proxy may change the request

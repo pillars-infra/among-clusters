@@ -53,7 +53,7 @@ func (r *Relay) operate(actor, action string, in AdminRequest) (any, error) {
 		r.record(byOperator, actor, action+"d", "", "", "")
 		return done, err
 	case "invite-visitor":
-		return r.InviteVisitor(actor, in.Node, in.Share, in.Name)
+		return r.InviteVisitor(actor, in.Node, in.Share, in.Name, in.Email)
 	case "relink-visitor":
 		return r.RelinkVisitor(actor, in.ID)
 	case "remove-visitor":
@@ -83,6 +83,7 @@ type ConsoleState struct {
 	Now      time.Time    `json:"now"`
 	Paused   bool         `json:"paused"`
 	People   bool         `json:"people"` // whether named visitors can be invited
+	Login    bool         `json:"login"`  // whether they can be invited by email
 	Nodes    []NodeView   `json:"nodes"`
 	Invites  []InviteView `json:"invites"`
 }
@@ -92,7 +93,7 @@ func (r *Relay) ConsoleHandler() http.Handler {
 	actions := map[string]handler{
 		"state": func(who string, _ *http.Request, _ http.ResponseWriter) (any, error) {
 			return ConsoleState{Network: r.config.TrustDomain, Operator: who, Now: r.config.now().UTC(), Paused: r.store.paused(),
-				People: r.visitorSuffix != "", Nodes: r.Nodes(), Invites: r.store.openInvites()}, nil
+				People: r.visitorSuffix != "", Login: r.login != nil, Nodes: r.Nodes(), Invites: r.store.openInvites()}, nil
 		},
 		"requests": func(_ string, request *http.Request, w http.ResponseWriter) (any, error) {
 			var in AdminRequest

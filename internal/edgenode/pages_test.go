@@ -94,7 +94,7 @@ func (n *network) sharedPage(handler http.Handler) (*Node, string) {
 
 func (n *network) visitor(gate *httptest.Server, name string) (*browser, string, string) {
 	n.t.Helper()
-	person, err := n.relay.InviteVisitor("Neo", "alice", "web", name)
+	person, err := n.relay.InviteVisitor("Neo", "alice", "web", name, "")
 	if err != nil {
 		n.t.Fatal(err)
 	}
