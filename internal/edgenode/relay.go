@@ -27,20 +27,22 @@ const (
 )
 
 type RelayConfig struct {
-	Directory   string
-	TrustDomain string
-	Listen      string   // UDP address computers dial
-	Endpoints   []string // public HOST:PORT values, and https:// addresses of the fallback
-	Fallback    string   // TCP address for computers whose network blocks UDP; empty is off
-	PublishHost string   // address approved services listen on
-	PublishFrom int
-	PublishTo   int
-	Console     string // TCP address of the operator's web console; empty is off
-	ConsoleURL  string // address operators type, such as http://localhost:8445
-	Visitors    string // TCP address of the gate for named visitors; empty is off
-	VisitorsURL string // address visitors get, such as https://*.share.example.com
-	Log         *slog.Logger
-	now         func() time.Time
+	Directory      string
+	TrustDomain    string
+	Listen         string   // UDP address computers dial
+	Endpoints      []string // public HOST:PORT values, and https:// addresses of the fallback
+	Fallback       string   // TCP address for computers whose network blocks UDP; empty is off
+	NotifyURL      string   // chat webhook that hears what operators should act on; a secret
+	NotifyLanguage string   // en (default) or zh
+	PublishHost    string   // address approved services listen on
+	PublishFrom    int
+	PublishTo      int
+	Console        string // TCP address of the operator's web console; empty is off
+	ConsoleURL     string // address operators type, such as http://localhost:8445
+	Visitors       string // TCP address of the gate for named visitors; empty is off
+	VisitorsURL    string // address visitors get, such as https://*.share.example.com
+	Log            *slog.Logger
+	now            func() time.Time
 }
 
 type session struct {
@@ -68,7 +70,9 @@ type Relay struct {
 	socket       net.PacketConn
 	transport    *quic.Transport
 	listener     *quic.Listener
-	fallback     *fallback // nil when off
+	fallback     *fallback            // nil when off
+	notify       *notifier            // nil when off
+	reminded     map[string]time.Time // end of the approval each reminder was about
 	mu           sync.Mutex
 	sessions     map[string]*session
 	publications map[string]*publication
@@ -131,6 +135,13 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, enrolling: make(chan struct{}, 32)}
 	if r.activity, err = openActivity(config.Directory); err != nil {
 		return nil, err
+	}
+	if r.reminded = map[string]time.Time{}; config.NotifyURL != "" {
+		if r.notify, err = newNotifier(config.NotifyURL, config.NotifyLanguage, config.ConsoleURL, func(err error) {
+			config.Log.Warn("cannot send a notification", "error", err)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	r.visits = openVisitBook(config.Directory)
 	r.operators = newSignins("pillars_console", config.now)
@@ -218,6 +229,9 @@ func (r *Relay) Serve(ctx context.Context) error {
 			}
 		}
 	}()
+	if r.notify != nil {
+		go r.notify.run(ctx)
+	}
 	if r.fallback != nil {
 		go func() { _ = r.fallback.serve() }()
 		go func() { _ = r.accept(ctx, r.fallback.listener) }()
@@ -483,6 +497,9 @@ func (r *Relay) reconcile() {
 	}
 	active := r.store.activeGrants()
 	r.visits.keepOnly(r.store.visitorIDs(), active)
+	if r.notify != nil {
+		r.remind(active)
+	}
 	if r.store.paused() {
 		active = nil
 	}
@@ -613,6 +630,7 @@ func (r *Relay) Approve(node, share, expectTarget, access string, port int, ttl 
 	key := grantKey(node, share)
 	active := r.store.activeGrants()
 	grant := Grant{Node: node, Share: share, Target: target, Access: access, ExpiresAt: r.config.now().Add(ttl).UTC().Truncate(time.Second)}
+	grant.RemindAt = grant.ExpiresAt.Add(-remindLead(ttl))
 	previous, renewing := active[key]
 	renewing = renewing && previous.access() == access && previous.Target == target
 	if access == AccessPeople {
