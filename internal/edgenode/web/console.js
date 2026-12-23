@@ -24,8 +24,8 @@ Pillars.console = (root) => {
       const invite = await call("/api/invite", { node: form.get("node").trim(), ttlSeconds: Number(form.get("ttl")) });
       view.refresh();
       const text = t(
-        `你好，这是接入我们网络的邀请，${clock(invite.expiresAt)} 前有效，只能用一次。\n\n1. 在你电脑的 Claude Code 里运行：\nclaude plugin marketplace add pillars-infra/among-clusters\nclaude plugin install pillars@pillars-cloud\n\n2. 对它说“用这个邀请码接入我的电脑”，并贴上：\n${invite.code}\n\n接入后不会自动分享任何东西，由你决定分享什么。`,
-        `Hello, this invitation connects your computer to our network. It works once, until ${clock(invite.expiresAt)}.\n\n1. In Claude Code on your computer, run:\nclaude plugin marketplace add pillars-infra/among-clusters\nclaude plugin install pillars@pillars-cloud\n\n2. Tell it "connect my computer with this invitation code" and paste:\n${invite.code}\n\nNothing is shared by joining. You decide what to share.`);
+        `你好，这是接入我们网络的邀请，${clock(invite.expiresAt)} 前有效，只能用一次。\n\n1. 在你电脑的 Claude Code 里运行：\nclaude plugin marketplace add pillars-infra/among-clusters\nclaude plugin install pillars@pillars-cloud\n\n2. 对它说“用这个邀请码接入我的电脑”，并贴上：\n${invite.code}\n\n接入后不会自动分享任何东西，由你决定分享什么。\n\n没有 Claude Code：从 https://github.com/pillars-infra/among-clusters/releases 下载 among-node，运行 among-node panel，在打开的页面里贴上邀请码。`,
+        `Hello, this invitation connects your computer to our network. It works once, until ${clock(invite.expiresAt)}.\n\n1. In Claude Code on your computer, run:\nclaude plugin marketplace add pillars-infra/among-clusters\nclaude plugin install pillars@pillars-cloud\n\n2. Tell it "connect my computer with this invitation code" and paste:\n${invite.code}\n\nNothing is shared by joining. You decide what to share.\n\nWithout Claude Code: download among-node from https://github.com/pillars-infra/among-clusters/releases, run among-node panel and paste the code into the page that opens.`);
       const field = h("textarea", { readOnly: true, rows: 9, "aria-label": t("邀请内容", "Invitation") }, text);
       return { title: t(`把这段话发给 ${invite.node} 的主人`, `Send this to the owner of ${invite.node}`), body: [h("p", { className: "quiet" }, t("请私下发送。拿到邀请码的人就能以这个名字接入。邀请码只显示这一次。", "Send it privately. Whoever has the code can join under this name. It is shown only once.")), field, h("button", { type: "button", className: "main", onclick: () => Pillars.copy(text, field) }, t("复制", "Copy"))] };
     },
@@ -70,11 +70,11 @@ Pillars.console = (root) => {
     });
   };
 
-  const personRow = (node, share, person) => h("li", {},
-    h("span", { className: person.state === "watching" ? "dot on" : "dot" }),
+  const personRow = (node, share, person, live) => h("li", {},
+    h("span", { className: live && person.state === "watching" ? "dot on" : "dot" }),
     h("span", {}, h("b", {}, person.name), h("span", { className: "quiet small" },
       person.state === "unopened" ? t("还没打开链接", "has not opened the link") :
-        [person.state === "watching" ? t("正在看", "watching now") : person.lastSeen ? t(`${ago(person.lastSeen, now)}看过`, `seen ${ago(person.lastSeen, now)}`) : t("已打开", "opened"), person.browser, `${person.requests} ${t("次请求", "requests")}`, size(person.bytes)].filter(Boolean).join(" · "))),
+        [live && person.state === "watching" ? t("正在看", "watching now") : person.lastSeen ? t(`${ago(person.lastSeen, now)}看过`, `seen ${ago(person.lastSeen, now)}`) : t("已打开", "opened"), person.browser, `${person.requests} ${t("次请求", "requests")}`, size(person.bytes)].filter(Boolean).join(" · "))),
     h("span", { className: "row" },
       h("button", { type: "button", className: "plain", "data-key": `relink-${person.id}`, onclick: () => dialog({ title: t(`给 ${person.name} 换新链接？`, `New link for ${person.name}?`), body: h("p", {}, t("旧链接和正在使用的浏览器会立即失效。换手机或换电脑时用这个。", "The old link and the browser that used it stop working at once. Use this when they change device.")), action: t("换新链接", "Create new link"), submit: async () => { const next = await call("/api/relink-visitor", { id: person.id }); view.refresh(); return showLink(next, node.name, share.name); } }) }, t("换链接", "New link")),
       h("button", { type: "button", className: "plain", "data-key": `remove-${person.id}`, onclick: () => act("remove-visitor", { id: person.id }, t(`${person.name} 已不能访问`, `${person.name} no longer has access`)) }, t("收回", "Remove"))));
@@ -103,15 +103,15 @@ Pillars.console = (root) => {
         h("div", { className: "end" }, h("strong", {}, share.name), h("span", { className: "quiet small" }, node.name), h("br"), h("code", {}, share.target)),
         wire(owner === "shut" && node.online), latch(owner, owner === "shut" ? t("主人同意", "Owner agreed") : t("主人已停止", "Owner stopped")),
         wire(owner === "shut" && !waiting && node.online), latch(operator, waiting ? t("等你批准", "Your approval") : t("你已批准", "You approved")),
-        wire(live && node.online),
-        h("div", { className: "end" }, waiting ? h("strong", { className: "quiet" }, t("还没有人能用", "Nobody yet")) : share.access === "people" ?
+        wire(live && node.online && !share.down),
+        h("div", { className: "end" }, waiting ? h("strong", { className: "quiet" }, t("还没有人能用", "Nobody yet")) : !live || share.down ? [h("strong", { className: "quiet" }, t("现在打不开", "Not reachable now")), h("span", { className: "quiet small" }, left(share.expiresAt, now))] : share.access === "people" ?
           [h("strong", {}, watching ? t(`${watching} 人正在看`, `${watching} watching`) : t(`${visitors.length} 人可访问`, visitors.length === 1 ? "1 person" : `${visitors.length} people`)), h("span", { className: "quiet small" }, left(share.expiresAt, now))] :
           [h("strong", {}, t("网络里的程序", "Network programs")), h("span", { className: "quiet small" }, left(share.expiresAt, now))])),
       problem && h("p", { className: share.down || share.state === "changed" ? "note warn" : "note" }, problem),
       waiting && share.sensitive && h("p", { className: "note warn" }, t(`注意：这通常是远程控制（${share.sensitive}）。`, `Careful: this is usually remote control (${share.sensitive}).`)),
       waiting && h("div", { className: "row" }, h("button", { type: "button", className: "ask", "data-key": `approve-${id}`, onclick: () => approve(node, share, state.people) }, t("查看并批准", "Review and approve")), h("span", { className: "quiet small" }, t("不批准就不会开放。", "Nothing opens unless you approve."))),
       !waiting && share.access === "network" && share.address && h("p", { className: "small" }, t("地址 ", "Address "), h("code", {}, share.address), h("span", { className: "quiet" }, t("（没有登录，能连到它的人都能用）", " (no login: anyone who can reach it can use it)"))),
-      visitors.length > 0 && h("ul", { className: "people" }, visitors.map((person) => personRow(node, share, person))),
+      visitors.length > 0 && h("ul", { className: "people" }, visitors.map((person) => personRow(node, share, person, live && !share.down))),
       !waiting && h("div", { className: "row" },
         share.access === "people" && h("button", { type: "button", className: "main", "data-key": `add-${id}`, onclick: () => dialog(inviteVisitor(node.name, share.name)) }, t("邀请一个人", "Invite a person")),
         share.state === "approved" && h("button", { type: "button", "data-key": `renew-${id}`, onclick: () => approve(node, share, state.people) }, t("延长", "Extend")),
@@ -138,6 +138,7 @@ Pillars.console = (root) => {
       "link-opened": [`${who} 打开了 ${share} 的链接（${detail}）`, `${who} opened the ${share} link (${detail})`],
       "link-refused": [`有人想用另一个浏览器打开 ${who} 的 ${share} 链接，已拦下（${detail}）`, `Blocked another browser from using ${who}'s ${share} link (${detail})`],
       visit: [`${who} 开始看 ${share}`, `${who} started viewing ${share}`],
+      "too-many-events": [`${who} 产生的事件太多，一小时内不再记录`, `${who} caused too many events; not recording more this hour`],
       "signin-link": [`为 ${who} 生成了登录链接`, `Sign-in link created for ${who}`],
     }[event.action];
     return texts ? t(...texts) : `${who}: ${event.action}`;
@@ -161,6 +162,7 @@ Pillars.console = (root) => {
     now = new Date(state.now).getTime();
     const shares = state.nodes.flatMap((node) => node.shares.map((share) => ({ node, share })));
     const waiting = shares.filter(({ share }) => share.state === "pending" || share.state === "changed"), rest = shares.filter((item) => !waiting.includes(item));
+    document.title = waiting.length ? `(${waiting.length}) Pillars` : "Pillars"; // visible while another tab is in front
     root.replaceChildren(
       h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, "Pillars"), h("span", {}, state.network),
         h("span", { className: "row push" }, h("span", { className: "small" }, state.operator), Pillars.languageButton(() => view.redraw()),

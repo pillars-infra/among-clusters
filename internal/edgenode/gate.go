@@ -189,6 +189,14 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusForbidden, "other-site")
 		return
 	}
+	key := grantKey(grant.Node, grant.Share)
+	r.mu.Lock()
+	page := r.publications[key]
+	r.mu.Unlock()
+	if state := r.pageState(grant); page == nil || page.proxy == nil || page.grant != grant || state != "ready" {
+		explain(w, request, http.StatusServiceUnavailable, state)
+		return
+	}
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
 	started := r.config.now()
@@ -196,7 +204,10 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 	counted := &countingWriter{ResponseWriter: w}
 	path := request.URL.Path // the proxy may change the request
 	defer func() {
-		end(grantKey(grant.Node, grant.Share), Request{At: started.UTC(), Visitor: person.Name, Method: clip(request.Method), Path: path[:min(len(path), 200)],
+		if counted.status == 0 && request.Header.Get("Upgrade") != "" {
+			counted.status = http.StatusSwitchingProtocols // written past the counter
+		}
+		end(key, Request{At: started.UTC(), Visitor: person.Name, Method: clip(request.Method), Path: path[:min(len(path), 200)],
 			Status: counted.status, Millis: r.config.now().Sub(started).Milliseconds(), Bytes: counted.bytes})
 	}()
 	// Looked up again now that a removal can cancel this request.
@@ -207,16 +218,8 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 	if newVisit {
 		r.record(byVisitor, person.Name, "visit", person.Node, person.Share, person.Browser)
 	}
-	r.mu.Lock()
-	page := r.publications[grantKey(grant.Node, grant.Share)]
-	r.mu.Unlock()
-	if page == nil || page.proxy == nil || page.grant != grant {
-		explain(counted, request, http.StatusServiceUnavailable, r.pageState(grant))
-		return
-	}
 	defer context.AfterFunc(page.life, cancel)()
-	request = request.WithContext(context.WithValue(ctx, visitorKey{}, person.Name))
-	page.proxy.ServeHTTP(counted, request)
+	page.proxy.ServeHTTP(counted, request.WithContext(context.WithValue(ctx, visitorKey{}, person.Name)))
 }
 
 type visitorKey struct{}
@@ -284,10 +287,23 @@ func (r *Relay) openShare(ctx context.Context, grant Grant) (*quic.Stream, error
 	if err != nil || status[0] != streamAccepted {
 		stream.CancelRead(0)
 		stream.CancelWrite(0)
+		r.markDown(current, grant.Share)
 		return nil, errors.Join(errRefused, err)
 	}
 	_ = stream.SetDeadline(time.Time{})
 	return stream, nil
+}
+
+// markDown remembers a refusal until the computer's next report, so a waiting
+// visitor's page does not reload into the same error.
+func (r *Relay) markDown(current *session, share string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	down := map[string]bool{share: true}
+	for name := range current.down {
+		down[name] = true
+	}
+	current.down = down
 }
 
 // streamConn lets the HTTP client use a stream as a connection.

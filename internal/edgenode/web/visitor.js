@@ -2,7 +2,7 @@
 "use strict";
 Pillars.visitor = (root, { secret, enter, because }) => {
   const { h, t, call } = Pillars;
-  let shown = {}, timer;
+  let shown = {}, timer, looked = false;
   const draw = () => {
     const { state, name, node, share, invitedBy, expiresAt, trouble } = shown;
     const until = expiresAt && Pillars.clock(expiresAt);
@@ -21,7 +21,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
     root.replaceChildren(h("main", { className: "center" }, h("div", { className: "corner" }, Pillars.languageButton(draw)),
       h("h1", {}, title), text && h("p", {}, text),
       state === "invited" && h("button", { type: "button", className: "main", onclick: spend }, t(`打开 ${share}`, `Open ${share}`)),
-      state === "invited" && h("p", { className: "quiet small" }, t("打开后，这条链接只在这个浏览器有效。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "After that, the link works only in this browser. The computer's owner and the operator see your name; the operator also sees which pages you open and when.")),
+      state === "invited" && h("p", { className: "quiet small" }, t("打开后，这条链接只在这个浏览器有效。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "After that, the link works only in this browser. The computer's owner and the operator can see your name, which pages you open and when.")),
       trouble && h("p", { className: "note warn", role: "alert" }, t("没有成功，请再试一次。", "That did not work. Try again."))));
   };
   const show = (next) => { shown = next; draw(); };
@@ -34,8 +34,9 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       const next = secret ? await call("/.pillars/look", { secret }) : await Pillars.visitorState();
       if (next.state === "open") return enter();
       // Reloading cannot help when the program answers with something else.
-      if (next.state === "ready" && because !== "not-a-page") return enter();
-      show(next.state === "ready" ? { ...next, state: because } : next);
+      if (next.state === "ready" && because !== "not-a-page" && looked) return enter();
+      looked = true; // wait once before reloading, whatever the reason was
+      show(next.state === "ready" ? { ...next, state: because || "offline" } : next);
     } catch { show({ state: "unknown" }); }
     if (!secret && shown.state !== "closed") timer = setTimeout(check, 4000);
   };

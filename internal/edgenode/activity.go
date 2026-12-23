@@ -37,9 +37,36 @@ type Event struct {
 // activityLog appends to one file and keeps the newest events in memory. When
 // the file is full it becomes activity.old.jsonl, replacing the previous one.
 type activityLog struct {
-	mu     sync.Mutex
-	path   string
-	recent []Event // oldest first
+	mu      sync.Mutex
+	path    string
+	recent  []Event               // oldest first
+	outside map[string]*allowance // by computer name
+}
+
+// allowance limits what outsiders can write, so nobody can push the record of
+// earlier events out by causing many new ones.
+type allowance struct {
+	since time.Time
+	used  int
+}
+
+const outsideEventsPerHour = 120
+
+// admit reports whether an event caused from outside may still be recorded, and
+// whether it is the last one this hour.
+func (l *activityLog) admit(node string, now time.Time) (ok, last bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.outside == nil {
+		l.outside = map[string]*allowance{}
+	}
+	current := l.outside[node]
+	if current == nil || now.Sub(current.since) >= time.Hour {
+		current = &allowance{since: now}
+		l.outside[node] = current
+	}
+	current.used++
+	return current.used <= outsideEventsPerHour, current.used == outsideEventsPerHour
 }
 
 func openActivity(directory string) (*activityLog, error) {
@@ -113,6 +140,15 @@ func (l *activityLog) newest(limit int) []Event {
 }
 
 func (r *Relay) record(by, actor, action, node, share, detail string) {
+	if by != byOperator {
+		ok, last := r.activity.admit(node, r.config.now())
+		if !ok {
+			return
+		}
+		if last {
+			action, share, detail = "too-many-events", "", ""
+		}
+	}
 	event := Event{At: r.config.now().UTC(), By: by, Actor: actor, Action: action, Node: node, Share: share, Detail: detail}
 	if err := r.activity.add(event); err != nil {
 		r.config.Log.Error("cannot save activity", "action", action, "error", err)
