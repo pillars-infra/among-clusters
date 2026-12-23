@@ -24,6 +24,9 @@ type AdminRequest struct {
 	Target     string `json:"target,omitempty"`
 	Port       int    `json:"port,omitempty"`
 	TTLSeconds int64  `json:"ttlSeconds,omitempty"`
+	Access     string `json:"access,omitempty"`
+	Name       string `json:"name,omitempty"` // a person's name
+	ID         string `json:"id,omitempty"`   // a visitor
 }
 
 func (r *Relay) ServeAdmin(ctx context.Context) error {
@@ -49,31 +52,24 @@ func (r *Relay) ServeAdmin(ctx context.Context) error {
 
 func (r *Relay) adminHandler() http.Handler {
 	mux := http.NewServeMux()
-	handle := func(name string, action func(AdminRequest) (any, error)) {
-		mux.HandleFunc("POST /"+name, func(w http.ResponseWriter, request *http.Request) {
-			var input AdminRequest
-			var result any
-			err := readMessage(request.Body, &input)
-			if err == nil {
-				result, err = action(input)
+	mux.HandleFunc("POST /{action}", func(w http.ResponseWriter, request *http.Request) {
+		var input AdminRequest
+		var result any
+		err := readMessage(request.Body, &input)
+		if err == nil {
+			if action := request.PathValue("action"); action == "signin" {
+				result, err = r.Signin(input.Name)
+			} else {
+				result, err = r.operate(commandLine, action, input)
 			}
-			w.Header().Set("Content-Type", "application/json")
-			if err != nil {
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				result = map[string]string{"error": err.Error()}
-			}
-			_ = writeMessage(w, result)
-		})
-	}
-	done := map[string]bool{"ok": true}
-	seconds := func(input AdminRequest) time.Duration { return time.Duration(input.TTLSeconds) * time.Second }
-	handle("nodes", func(AdminRequest) (any, error) { return r.Nodes(), nil })
-	handle("invite", func(in AdminRequest) (any, error) { return r.Invite(in.Node, seconds(in)) })
-	handle("approve", func(in AdminRequest) (any, error) {
-		return r.Approve(in.Node, in.Share, in.Target, in.Port, seconds(in))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			result = map[string]string{"error": err.Error()}
+		}
+		_ = writeMessage(w, result)
 	})
-	handle("withdraw", func(in AdminRequest) (any, error) { return done, r.Withdraw(in.Node, in.Share) })
-	handle("revoke", func(in AdminRequest) (any, error) { return done, r.Revoke(in.Node) })
 	return mux
 }
 

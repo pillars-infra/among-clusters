@@ -151,6 +151,8 @@ type syncRequest struct {
 	Platform string  `json:"platform"`
 	Version  string  `json:"version"`
 	Renew    bool    `json:"renew,omitempty"`
+	// Down names shares whose service did not answer on this computer.
+	Down []string `json:"down,omitempty"`
 }
 type syncResponse struct {
 	Error          string        `json:"error,omitempty"`
@@ -163,6 +165,15 @@ type ShareStatus struct {
 	Name      string     `json:"name"`
 	State     string     `json:"state"` // pending or approved
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Access    string     `json:"access,omitempty"`
+	// People lists who may open an approved page, so its owner knows too.
+	People []PersonStatus `json:"people,omitempty"`
+}
+
+type PersonStatus struct {
+	Name     string     `json:"name"`
+	Watching bool       `json:"watching"`
+	LastSeen *time.Time `json:"lastSeen,omitempty"`
 }
 
 func writeMessage(w io.Writer, value any) error { return json.NewEncoder(w).Encode(value) }

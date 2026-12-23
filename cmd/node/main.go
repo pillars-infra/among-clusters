@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"github.com/re8ch/among-clusters/internal/edgenode"
@@ -21,6 +23,8 @@ const usage = `among-node connects this computer to a network, sharing only what
 
   among-node join CODE            use an invitation code ("-" reads it from standard input)
   among-node up                   stay connected until stopped (keep this running)
+  among-node panel                open a page to join, share, see who is watching and stop
+       --no-browser               print the page's one-time link instead of opening it
   among-node share NAME TARGET    offer a local service, for example: share web 3000
        --allow-lan                TARGET is another device on your local network
        --confirm-sensitive        TARGET is a remote-control service such as SSH
@@ -60,6 +64,10 @@ func run(args []string) error {
 		flags.BoolVar(allowLAN, "allow-lan", false, "the target is another device on the local network")
 		flags.BoolVar(confirmSensitive, "confirm-sensitive", false, "the owner explicitly wants to share a remote-control service")
 	}
+	noBrowser := new(bool)
+	if command == "panel" {
+		flags.BoolVar(noBrowser, "no-browser", false, "print the link instead of opening a browser")
+	}
 	// Flags may come before, between or after the values.
 	var values []string
 	for rest := args; ; {
@@ -93,6 +101,19 @@ func run(args []string) error {
 	case "up":
 		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		return node.Run(ctx)
+	case "panel":
+		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		panel, err := edgenode.NewPanel(ctx, node)
+		if err != nil {
+			return err
+		}
+		link := panel.Link()
+		if *noBrowser || openBrowser(link) != nil {
+			if err = output(map[string]string{"open": link, "next": "open this link on this computer within 10 minutes; it works once"}); err != nil {
+				return err
+			}
+		}
+		return panel.Serve()
 	case "share":
 		share, err := node.Share(values[0], values[1], *allowLAN, *confirmSensitive)
 		if err != nil {
@@ -123,6 +144,17 @@ func run(args []string) error {
 		return err
 	}
 	return output(map[string]bool{"ok": true})
+}
+
+func openBrowser(link string) error {
+	name, args := "xdg-open", []string{link}
+	switch runtime.GOOS {
+	case "darwin":
+		name = "open"
+	case "windows":
+		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", link}
+	}
+	return exec.Command(name, args...).Run()
 }
 
 func output(value any) error {

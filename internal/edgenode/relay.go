@@ -7,9 +7,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
+	"net/http/httputil"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +33,10 @@ type RelayConfig struct {
 	PublishHost string   // address approved services listen on
 	PublishFrom int
 	PublishTo   int
+	Console     string // TCP address of the operator's web console; empty is off
+	ConsoleURL  string // address operators type, such as http://localhost:8445
+	Visitors    string // TCP address of the gate for named visitors; empty is off
+	VisitorsURL string // address visitors get, such as https://*.share.example.com
 	Log         *slog.Logger
 	now         func() time.Time
 }
@@ -44,11 +48,15 @@ type session struct {
 	platform   string
 	version    string
 	shares     map[string]string // name to target, as last reported
+	down       map[string]bool   // shares whose service did not answer
+	reported   bool              // whether the first report has arrived
 }
 
 type publication struct {
 	grant    Grant
-	listener net.Listener
+	listener net.Listener           // for AccessNetwork
+	proxy    *httputil.ReverseProxy // for AccessPeople
+	life     context.Context
 	cancel   context.CancelFunc
 }
 
@@ -67,6 +75,12 @@ type Relay struct {
 	leafExpires  time.Time
 	life         context.Context // parent of every publication; ends with Serve
 	stop         context.CancelFunc
+
+	activity      *activityLog
+	visits        *visitBook
+	operators     *signins
+	visitorScheme string
+	visitorSuffix string
 }
 
 func NewRelay(config RelayConfig) (*Relay, error) {
@@ -90,11 +104,31 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	if config.PublishFrom < 1 || config.PublishTo > 65535 || config.PublishFrom > config.PublishTo {
 		return nil, errors.New("publish port range is invalid")
 	}
+	var err error
+	var visitorScheme, visitorSuffix string
+	if config.Console != "" {
+		if config.ConsoleURL, err = parseConsoleURL(config.ConsoleURL); err != nil {
+			return nil, err
+		}
+	} else {
+		config.ConsoleURL = ""
+	}
+	if config.Visitors != "" {
+		if visitorScheme, visitorSuffix, err = parseVisitorsURL(config.VisitorsURL); err != nil {
+			return nil, err
+		}
+	}
 	state, err := openStore(config.Directory, config.TrustDomain, config.now)
 	if err != nil {
 		return nil, err
 	}
 	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, enrolling: make(chan struct{}, 32)}
+	if r.activity, err = openActivity(config.Directory); err != nil {
+		return nil, err
+	}
+	r.visits = openVisitBook(config.Directory)
+	r.operators = newSignins("pillars_console", config.now)
+	r.visitorScheme, r.visitorSuffix = visitorScheme, visitorSuffix
 	r.life, r.stop = context.WithCancel(context.Background())
 	if _, err = r.certificate(nil); err != nil {
 		return nil, err
@@ -160,8 +194,11 @@ func (r *Relay) Serve(ctx context.Context) error {
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		for {
+		for tick := 1; ; tick++ {
 			r.reconcile()
+			if tick%30 == 0 {
+				r.saveVisits()
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -185,8 +222,15 @@ func (r *Relay) Serve(ctx context.Context) error {
 	}
 }
 
+func (r *Relay) saveVisits() {
+	if err := r.visits.save(); err != nil {
+		r.config.Log.Error("cannot save visit counts", "error", err)
+	}
+}
+
 func (r *Relay) shutdown() {
 	r.stop()
+	r.saveVisits()
 	r.listener.Close()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -233,6 +277,7 @@ func (r *Relay) serveEnrollment(ctx context.Context, connection *quic.Conn) {
 	} else {
 		response.CertificatePEM = certificatePEM(der)
 		r.config.Log.Info("node enrolled", "node", node, "remote", connection.RemoteAddr().String())
+		r.record(byComputer, node, "computer-joined", node, "", "")
 	}
 	_ = writeMessage(stream, response)
 	stream.Close()
@@ -313,15 +358,27 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 		_ = writeMessage(stream, syncResponse{Error: "the relay refused an invalid share"})
 		return
 	}
+	down := map[string]bool{}
+	for _, name := range request.Down {
+		if shares[name] != "" {
+			down[name] = true
+		}
+	}
 	r.mu.Lock()
-	current.shares, current.platform, current.version = shares, clip(request.Platform), clip(request.Version)
+	previous, reported := current.shares, current.reported
+	current.shares, current.down, current.reported = shares, down, true
+	current.platform, current.version = clip(request.Platform), clip(request.Version)
 	r.closeMismatchedLocked()
 	r.mu.Unlock()
+	r.recordShareChanges(current.node, previous, shares, reported)
 	response := syncResponse{Shares: []ShareStatus{}}
 	for name, target := range shares {
 		status := ShareStatus{Name: name, State: "pending"}
 		if grant, ok := r.store.grant(current.node, name); ok && grant.Target == target {
-			status.State, status.ExpiresAt = "approved", &grant.ExpiresAt
+			status.State, status.ExpiresAt, status.Access = "approved", &grant.ExpiresAt, grant.access()
+			for _, person := range r.visitorViews(current.node, name) {
+				status.People = append(status.People, PersonStatus{Name: person.Name, Watching: person.State == "watching", LastSeen: person.LastSeen})
+			}
 		}
 		response.Shares = append(response.Shares, status)
 	}
@@ -332,6 +389,34 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 		}
 	}
 	_ = writeMessage(stream, response)
+}
+
+// recordShareChanges notes what the owner started or stopped offering. After a
+// reconnect the first report repeats old shares, so only unapproved ones count.
+func (r *Relay) recordShareChanges(node string, before, after map[string]string, reported bool) {
+	for name, target := range after {
+		if before[name] == target {
+			continue
+		}
+		if grant, ok := r.store.grant(node, name); !reported && ((ok && grant.Target == target) || r.lastRequested(node, name) == target) {
+			continue
+		}
+		r.record(byComputer, node, "share-requested", node, name, target)
+	}
+	for name := range before {
+		if after[name] == "" {
+			r.record(byComputer, node, "share-stopped", node, name, "")
+		}
+	}
+}
+
+func (r *Relay) lastRequested(node, share string) string {
+	for _, event := range r.activity.newest(maxActivityMemory) {
+		if event.Node == node && event.Share == share && event.By == byComputer {
+			return event.Detail // empty after share-stopped
+		}
+	}
+	return ""
 }
 
 // clip keeps computer-supplied text short and printable before an operator, or
@@ -366,6 +451,10 @@ func (r *Relay) reconcile() {
 		return
 	}
 	active := r.store.activeGrants()
+	r.visits.keepOnly(r.store.visitorIDs(), active)
+	if r.store.paused() {
+		active = nil
+	}
 	for key, item := range r.publications {
 		if grant, ok := active[key]; !ok || grant != item.grant {
 			item.cancel()
@@ -384,13 +473,21 @@ func (r *Relay) reconcile() {
 }
 
 func (r *Relay) publishLocked(key string, grant Grant) error {
+	if grant.access() == AccessPeople {
+		if r.visitorSuffix == "" {
+			return errNoGate
+		}
+		life, cancel := context.WithCancel(r.life)
+		r.publications[key] = &publication{grant: grant, proxy: r.newPageProxy(life, grant), life: life, cancel: cancel}
+		return nil
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(r.config.PublishHost, strconv.Itoa(grant.Port)))
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(r.life)
 	context.AfterFunc(ctx, func() { listener.Close() })
-	r.publications[key] = &publication{grant: grant, listener: listener, cancel: cancel}
+	r.publications[key] = &publication{grant: grant, listener: listener, life: ctx, cancel: cancel}
 	go func() {
 		for {
 			client, err := listener.Accept()
@@ -410,32 +507,11 @@ func (r *Relay) publishLocked(key string, grant Grant) error {
 func (r *Relay) forward(ctx context.Context, client net.Conn, grant Grant) {
 	defer client.Close()
 	key := grantKey(grant.Node, grant.Share)
-	r.mu.Lock()
-	current := r.sessions[grant.Node]
-	usable := current != nil && current.shares[grant.Share] == grant.Target
-	r.mu.Unlock()
-	if active, ok := r.store.grant(grant.Node, grant.Share); !usable || !ok || active != grant {
-		return
-	}
-	openContext, cancel := context.WithTimeout(ctx, 5*time.Second)
-	stream, err := current.connection.OpenStreamSync(openContext)
-	cancel()
+	stream, err := r.openShare(ctx, grant)
 	if err != nil {
-		r.config.Log.Warn("share unreachable", "share", key, "error", err)
+		r.config.Log.Warn("share unavailable", "share", key, "error", err)
 		return
 	}
-	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
-	status := []byte{streamRefused}
-	if err = writeMessage(stream, Share{Name: grant.Share, Target: grant.Target}); err == nil {
-		_, err = io.ReadFull(stream, status)
-	}
-	if err != nil || status[0] != streamAccepted {
-		stream.CancelRead(0)
-		stream.CancelWrite(0)
-		r.config.Log.Warn("share refused by computer", "share", key, "error", err)
-		return
-	}
-	_ = stream.SetDeadline(time.Time{})
 	started := time.Now()
 	sent, received := pipe(ctx, client, stream)
 	r.config.Log.Info("connection closed", "share", key, "client", client.RemoteAddr().String(),
@@ -470,9 +546,25 @@ func (r *Relay) Invite(node string, ttl time.Duration) (InviteResult, error) {
 
 // Approve accepts exactly the target the computer reports now. expectTarget is
 // what the operator reviewed, so a change between review and approval fails.
-func (r *Relay) Approve(node, share, expectTarget string, port int, ttl time.Duration) (Grant, error) {
+func (r *Relay) Approve(node, share, expectTarget, access string, port int, ttl time.Duration) (Grant, error) {
 	if err := checkTTL(ttl, MaxGrantTTL); err != nil {
 		return Grant{}, err
+	}
+	switch access {
+	case "", AccessNetwork:
+		access = AccessNetwork
+	case AccessPeople:
+		if r.visitorSuffix == "" {
+			return Grant{}, errNoGate
+		}
+		if service := SensitiveService(expectTarget); service != "" {
+			return Grant{}, fmt.Errorf("%s is not a web page, so it cannot be opened by named visitors", service)
+		}
+		if port != 0 {
+			return Grant{}, errors.New("a page for named visitors has a web address, not a port")
+		}
+	default:
+		return Grant{}, fmt.Errorf("access must be %s or %s", AccessNetwork, AccessPeople)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -489,14 +581,56 @@ func (r *Relay) Approve(node, share, expectTarget string, port int, ttl time.Dur
 	}
 	key := grantKey(node, share)
 	active := r.store.activeGrants()
-	used := map[int]bool{}
-	for other, grant := range active {
-		if other != key {
-			used[grant.Port] = true
+	grant := Grant{Node: node, Share: share, Target: target, Access: access, ExpiresAt: r.config.now().Add(ttl).UTC().Truncate(time.Second)}
+	previous, renewing := active[key]
+	renewing = renewing && previous.access() == access && previous.Target == target
+	if access == AccessPeople {
+		if grant.Host = previous.Host; !renewing {
+			grant.Host = newVisitorHost(share, node)
+		}
+	} else {
+		if port == 0 {
+			port = previous.Port
+		}
+		var err error
+		if grant.Port, err = r.choosePort(active, key, port); err != nil {
+			return Grant{}, err
 		}
 	}
-	if port == 0 {
-		port = active[key].Port
+	if err := r.store.putGrant(grant); err != nil {
+		return Grant{}, err
+	}
+	if item := r.publications[key]; item != nil {
+		item.cancel()
+		if item.listener != nil {
+			item.listener.Close()
+		}
+		delete(r.publications, key)
+	}
+	if !r.store.paused() {
+		if err := r.publishLocked(key, grant); err != nil {
+			return Grant{}, errors.Join(fmt.Errorf("the share cannot be opened: %w", err), r.store.deleteGrant(node, share))
+		}
+	}
+	r.config.Log.Info("share approved", "share", key, "target", target, "access", access, "port", grant.Port, "expiresAt", grant.ExpiresAt)
+	return grant, nil
+}
+
+var errNoGate = errors.New("pages for named visitors are off; start the relay with --visitors")
+
+func (g Grant) access() string {
+	if g.Access == "" {
+		return AccessNetwork
+	}
+	return g.Access
+}
+
+func (r *Relay) choosePort(active map[string]Grant, key string, port int) (int, error) {
+	used := map[int]bool{}
+	for other, grant := range active {
+		if other != key && grant.Port != 0 {
+			used[grant.Port] = true
+		}
 	}
 	for candidate := r.config.PublishFrom; port == 0 && candidate <= r.config.PublishTo; candidate++ {
 		if !used[candidate] {
@@ -504,22 +638,17 @@ func (r *Relay) Approve(node, share, expectTarget string, port int, ttl time.Dur
 		}
 	}
 	if port < r.config.PublishFrom || port > r.config.PublishTo || used[port] {
-		return Grant{}, fmt.Errorf("no free port: choose an unused port from %d to %d", r.config.PublishFrom, r.config.PublishTo)
+		return 0, fmt.Errorf("no free port: choose an unused port from %d to %d", r.config.PublishFrom, r.config.PublishTo)
 	}
-	grant := Grant{Node: node, Share: share, Target: target, Port: port, ExpiresAt: r.config.now().Add(ttl).UTC().Truncate(time.Second)}
-	if err := r.store.putGrant(grant); err != nil {
-		return Grant{}, err
-	}
-	if item := r.publications[key]; item != nil {
-		item.cancel()
-		item.listener.Close()
-		delete(r.publications, key)
-	}
-	if err := r.publishLocked(key, grant); err != nil {
-		return Grant{}, errors.Join(fmt.Errorf("port %d cannot be opened: %w", port, err), r.store.deleteGrant(node, share))
-	}
-	r.config.Log.Info("share approved", "share", key, "target", target, "port", port, "expiresAt", grant.ExpiresAt)
-	return grant, nil
+	return port, nil
+}
+
+// SetPaused closes everything at once without forgetting any approval.
+func (r *Relay) SetPaused(paused bool) error {
+	err := r.store.setPaused(paused)
+	r.reconcile()
+	r.config.Log.Info("pause changed", "paused", paused, "error", err)
+	return err
 }
 
 func (r *Relay) Withdraw(node, share string) error {
@@ -554,12 +683,15 @@ func (r *Relay) Revoke(node string) error {
 }
 
 type ShareView struct {
-	Name      string     `json:"name"`
-	Target    string     `json:"target"`
-	Sensitive string     `json:"sensitive,omitempty"`
-	State     string     `json:"state"` // pending, approved, changed, offline or withdrawn-by-owner
-	Address   string     `json:"address,omitempty"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Name      string        `json:"name"`
+	Target    string        `json:"target"`
+	Sensitive string        `json:"sensitive,omitempty"`
+	State     string        `json:"state"` // pending, approved, changed, offline or withdrawn-by-owner
+	Address   string        `json:"address,omitempty"`
+	ExpiresAt *time.Time    `json:"expiresAt,omitempty"`
+	Access    string        `json:"access,omitempty"`
+	Down      bool          `json:"down,omitempty"` // the service did not answer on the computer
+	Visitors  []VisitorView `json:"visitors,omitempty"`
 }
 type NodeView struct {
 	Name       string      `json:"name"`
@@ -578,17 +710,22 @@ func (r *Relay) Nodes() []NodeView {
 	views := []NodeView{}
 	for _, name := range names {
 		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Shares: []ShareView{}}
-		offered := map[string]string{}
+		offered, down := map[string]string{}, map[string]bool{}
 		if current := r.sessions[name]; current != nil {
-			view.Online, view.Platform, view.Version, offered = true, current.platform, current.version, current.shares
+			view.Online, view.Platform, view.Version, offered, down = true, current.platform, current.version, current.shares, current.down
 		}
 		for share, target := range offered {
-			item := ShareView{Name: share, Target: target, Sensitive: SensitiveService(target), State: "pending"}
+			item := ShareView{Name: share, Target: target, Sensitive: SensitiveService(target), State: "pending", Down: down[share]}
 			if grant, ok := grants[grantKey(name, share)]; ok {
-				item.State = "changed"
+				item.State, item.Access = "changed", grant.access()
+				if item.Access == AccessPeople {
+					item.Visitors = r.visitorViews(name, share)
+				}
 				if grant.Target == target {
 					item.State, item.ExpiresAt = "approved", &grant.ExpiresAt
-					item.Address = net.JoinHostPort(r.config.PublishHost, strconv.Itoa(grant.Port))
+					if item.Address = r.visitorAddress(grant); item.Access == AccessNetwork {
+						item.Address = net.JoinHostPort(r.config.PublishHost, strconv.Itoa(grant.Port))
+					}
 				}
 			}
 			view.Shares = append(view.Shares, item)
@@ -599,7 +736,8 @@ func (r *Relay) Nodes() []NodeView {
 				if !view.Online {
 					state = "offline"
 				}
-				view.Shares = append(view.Shares, ShareView{Name: grant.Share, Target: grant.Target, Sensitive: SensitiveService(grant.Target), State: state, ExpiresAt: &grant.ExpiresAt})
+				view.Shares = append(view.Shares, ShareView{Name: grant.Share, Target: grant.Target, Sensitive: SensitiveService(grant.Target), State: state, ExpiresAt: &grant.ExpiresAt,
+					Access: grant.access(), Visitors: r.visitorViews(name, grant.Share)})
 			}
 		}
 		sort.Slice(view.Shares, func(i, j int) bool { return view.Shares[i].Name < view.Shares[j].Name })
