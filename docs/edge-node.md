@@ -5,8 +5,7 @@ in your network, so it works behind NAT without a public address, router changes
 administrator rights. People in your network can then use a service on it, such as
 a web page under development.
 
-Status: first version. The Hub, Agent and Gateway do not use it, and no chart
-installs it yet.
+Status: first version. The Hub, Agent and Gateway do not use it.
 
 ## What has to happen before traffic flows
 
@@ -37,6 +36,21 @@ among-node status
 
 The endpoint may be an IP address: the invitation carries the relay's own CA, so no
 domain or public certificate is involved.
+
+## Run a relay in Kubernetes
+
+[deploy/edge-node/relay.yaml](../deploy/edge-node/relay.yaml) runs one relay on one
+node with a public address and opens one UDP port on it. Fill in `RELAY_NODE` and
+`RELAY_ENDPOINT`, and check that the port is reachable from outside your network.
+
+```sh
+kubectl -n edge-node exec deploy/relay -- /node-relay invite --node alice-mac --for 24h
+kubectl label namespace my-team edge-node.pillars.io/access=true   # who may use approved ports
+kubectl -n edge-node scale deploy/relay --replicas=0               # switch everything off
+```
+
+An approved service is then at `relay.edge-node.svc:<port>`, only from labelled
+namespaces.
 
 ## Security model
 

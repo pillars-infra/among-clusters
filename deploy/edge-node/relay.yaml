@@ -1,0 +1,100 @@
+# One relay for edge nodes. See docs/edge-node.md#run-a-relay-in-kubernetes.
+# Replace RELAY_NODE (a node with a public address) and RELAY_ENDPOINT (HOST:PORT).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge-node
+  labels:
+    app.kubernetes.io/part-of: among-clusters
+    # A host port rules out enforcing "baseline"; everything else meets "restricted".
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: relay-state
+  namespace: edge-node
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay
+  namespace: edge-node
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: node-relay}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Computers dial in. The relay admits only keys on its register.
+    - ports: [{protocol: UDP, port: 8446}]
+    # Approved ports have no login: only namespaces labelled for it may use them.
+    - from: [{namespaceSelector: {matchLabels: {edge-node.pillars.io/access: "true"}}}]
+      ports: [{protocol: TCP, port: 20000, endPort: 20099}]
+  # The relay never opens a connection itself.
+  egress: []
+---
+# relay.edge-node.svc:20000 is the first approved port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay
+  namespace: edge-node
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: node-relay}
+  ports: [{name: first-approved, protocol: TCP, port: 20000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay
+  namespace: edge-node
+  labels: {app.kubernetes.io/name: node-relay, app.kubernetes.io/part-of: among-clusters}
+spec:
+  # The state folder has a single writer.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: node-relay}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: node-relay, app.kubernetes.io/part-of: among-clusters}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: RELAY_NODE}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: relay
+          image: ghcr.io/pillars-infra/among-clusters@sha256:ec90295698556361601b23ed4e2e8663892b4ea20c53e413d8733a332a3a1c5c
+          command: [/node-relay]
+          args:
+            - serve
+            - --trust-domain=edge-node.pillars.internal
+            - --listen=:8446
+            - --public-endpoint=RELAY_ENDPOINT
+            - --publish-host=$(POD_IP)
+          env:
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+          ports: [{name: edge, containerPort: 8446, hostPort: 8446, protocol: UDP}]
+          readinessProbe:
+            exec: {command: [/node-relay, nodes]}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: state, mountPath: /var/lib/node-relay}]
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: relay-state}
