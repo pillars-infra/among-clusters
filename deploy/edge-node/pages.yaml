@@ -1,0 +1,150 @@
+# Visitor pages from one machine with a public address, without a Gateway.
+# See docs/edge-node.md#without-a-gateway. Independent of relay.yaml.
+#
+# Replace SHARE_DOMAIN (a domain that holds nothing else, such as share.example.com),
+# ISSUER (a ClusterIssuer that validates by DNS), PAGES_NODE (the machine's hostname
+# label) and PAGES_ADDRESS (its public address). TCP and UDP 8449 must reach it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge-node-pages
+  labels: {app.kubernetes.io/part-of: among-clusters, pod-security.kubernetes.io/warn: baseline}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: visitors, namespace: edge-node-pages}
+spec:
+  secretName: visitors-tls
+  dnsNames: ["*.SHARE_DOMAIN"]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: ISSUER}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: relay-state, namespace: edge-node-pages}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: relay, namespace: edge-node-pages}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Visitors over HTTPS, computers over UDP. Everything else stays on loopback.
+    - ports: [{protocol: UDP, port: 8449}, {protocol: TCP, port: 8449}]
+  # Neither container opens a connection to anything else.
+  egress: []
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: proxy, namespace: edge-node-pages}
+data:
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events {}
+    http {
+      access_log off;
+      server_tokens off;
+      client_body_temp_path /tmp/body; proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/f; uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s;
+      map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+      # Names outside SHARE_DOMAIN, and visits by address, get no certificate.
+      server {
+        listen 8449 ssl default_server;
+        ssl_reject_handshake on;
+      }
+      # Computers whose network blocks UDP. Page names always end in -RANDOM, so none is "connect".
+      server {
+        listen 8449 ssl;
+        server_name connect.SHARE_DOMAIN;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        location = /tunnel {
+          proxy_pass http://127.0.0.1:8448;
+          proxy_http_version 1.1;
+          proxy_set_header Host $http_host;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          proxy_buffering off;
+          proxy_read_timeout 24h;
+          proxy_send_timeout 24h;
+        }
+        location / { return 404; }
+      }
+      server {
+        listen 8449 ssl;
+        server_name *.SHARE_DOMAIN;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        client_max_body_size 0;
+        location / {
+          proxy_pass http://127.0.0.1:8447;
+          proxy_http_version 1.1;
+          proxy_set_header Host $http_host;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          proxy_buffering off;
+          proxy_request_buffering off;
+          proxy_read_timeout 24h;
+          proxy_send_timeout 24h;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay
+  namespace: edge-node-pages
+  labels: {app.kubernetes.io/name: node-relay-pages, app.kubernetes.io/part-of: among-clusters}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: node-relay-pages}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: node-relay-pages, app.kubernetes.io/part-of: among-clusters}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: PAGES_NODE}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: relay
+          image: ghcr.io/pillars-infra/among-clusters@sha256:0822d223b0c52197dce51f72a8e9f970cc27e4b204263fede9ff105ee1baf6ee
+          command: [/node-relay]
+          args:
+            - serve
+            - --trust-domain=pages.edge-node.internal
+            - --listen=:8449
+            - --public-endpoint=PAGES_ADDRESS:8449
+            - --public-endpoint=https://connect.SHARE_DOMAIN:8449/tunnel
+            - --fallback=127.0.0.1:8448
+            - --console=127.0.0.1:8445
+            # No --publish-host: a port approved for the network is reachable only inside this pod.
+            - --visitors=127.0.0.1:8447
+            - --visitors-url=https://*.SHARE_DOMAIN:8449
+          ports: [{name: edge, containerPort: 8449, hostPort: 8449, protocol: UDP}]
+          readinessProbe: {exec: {command: [/node-relay, nodes]}, periodSeconds: 30}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: "1", memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: state, mountPath: /var/lib/node-relay}]
+        - name: https
+          image: nginx:1.29.0-alpine@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
+          # Reload twice a day so that a renewed certificate is picked up.
+          command: [/bin/sh, -c, "while sleep 43200; do nginx -c /etc/pages/nginx.conf -s reload; done & exec nginx -c /etc/pages/nginx.conf -g 'daemon off;'"]
+          ports: [{name: https, containerPort: 8449, hostPort: 8449, protocol: TCP}]
+          readinessProbe: {tcpSocket: {port: 8449}, periodSeconds: 30}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: "1", memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: proxy, mountPath: /etc/pages}, {name: tls, mountPath: /tls, readOnly: true}, {name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: state, persistentVolumeClaim: {claimName: relay-state}}
+        - {name: proxy, configMap: {name: proxy}}
+        - {name: tls, secret: {secretName: visitors-tls, defaultMode: 288}}
+        - {name: tmp, emptyDir: {}}
