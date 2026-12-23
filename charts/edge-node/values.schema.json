@@ -24,6 +24,10 @@
         "enabled": {"type": "boolean"},
         "domain": {"type": "string", "pattern": "^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"},
         "tls": {"type": "object", "additionalProperties": false, "properties": {"clusterIssuer": {"type": "string"}, "existingSecret": {"type": "string"}}},
+        "login": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"issuer": {"type": "string", "pattern": "^$|^https://[^\\s?#]+$"}, "clientID": {"type": "string"}, "backupIssuer": {"type": "string", "pattern": "^$|^https://[^\\s?#]+$"}, "backupClientID": {"type": "string"}, "existingSecret": {"type": "string"}}
+        },
         "proxyImage": {"type": "string", "pattern": "^[^\\s@]+@sha256:[a-f0-9]{64}$"}
       }
     },

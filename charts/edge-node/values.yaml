@@ -24,6 +24,17 @@ pages:
     # A ClusterIssuer that validates by DNS, or a Secret that already covers *.DOMAIN.
     clusterIssuer: ""
     existingSecret: ""
+  # Lets visitors sign in with a company account. See docs/edge-node.md.
+  login:
+    # OpenID Connect provider; empty is off. When on, the relay may open
+    # connections to DNS and to public addresses on port 443.
+    issuer: ""
+    clientID: ""
+    # Second provider, used while the first does not answer; empty is off.
+    backupIssuer: ""
+    backupClientID: ""
+    # Your Secret with the client secrets: key "login", and "login-backup" for the second.
+    existingSecret: ""
   proxyImage: docker.io/library/nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
 # Holds the relay's register and CA key. It is kept when the release is removed.
 storage:

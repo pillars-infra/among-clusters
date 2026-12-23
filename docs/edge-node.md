@@ -160,6 +160,24 @@ NODE_RELAY_LOGIN_SECRET=... NODE_RELAY_LOGIN_BACKUP_SECRET=... node-relay serve 
   disable the account at both providers.
 - The history marks sign-ins that used the backup.
 
+With the Helm chart, put both client secrets in a Secret with the keys `login` and
+`login-backup`, and set `pages.login`:
+
+```yaml
+pages:
+  login:
+    issuer: https://idp.example
+    clientID: ID
+    backupIssuer: https://PROJECT.supabase.co/auth/v1
+    backupClientID: ID
+    existingSecret: relay-login
+```
+
+The return addresses then carry the chart's port, such as
+`https://login.share.example:8449/.pillars/callback`. The relay may then open connections
+to public addresses on port 443, because a NetworkPolicy cannot name a host. A provider at
+a private address stays blocked.
+
 ### Supabase as a provider
 
 A hosted Supabase project can be either provider. Supabase has no sign-in page for other

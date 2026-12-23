@@ -31,6 +31,11 @@ jobs:
           helm template relay charts/edge-node $relay,networkAccess.enabled=true >/tmp/edge-node.yaml
           if helm template relay charts/edge-node $relay,pages.enabled=true; then exit 1; fi
           if grep -q 'containerPort: 844[578]' /tmp/edge-node-pages.yaml; then exit 1; fi
+          login="pages.login.issuer=https://idp.example,pages.login.clientID=a,pages.login.existingSecret=login"
+          helm template relay charts/edge-node $pages,$login,pages.login.backupIssuer=https://backup.example/auth/v1,pages.login.backupClientID=b >/tmp/edge-node-login.yaml
+          python3 scripts/test_edge_node_login.py /tmp/edge-node-login.yaml
+          if helm template relay charts/edge-node $pages,pages.login.backupIssuer=https://backup.example,pages.login.backupClientID=b; then exit 1; fi
+          if helm template relay charts/edge-node $relay,$login; then exit 1; fi
           python3 scripts/test_edge_node_chart.py /tmp/edge-node-pages.yaml deploy/edge-node/pages.yaml
           mkdir /tmp/release && echo program >/tmp/release/among-node
           scripts/edge-node-release.sh 0.0.1-test.1 ghcr.io/example/relay $digest "$GITHUB_SHA" /tmp/release
