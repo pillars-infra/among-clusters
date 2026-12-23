@@ -75,7 +75,9 @@ func run(args []string) error {
 	// Flags may come before, between or after the values.
 	var values []string
 	for rest := args; ; {
-		if err = flags.Parse(rest); err != nil {
+		if err = flags.Parse(rest); errors.Is(err, flag.ErrHelp) {
+			return nil // the flags were printed
+		} else if err != nil {
 			return err
 		}
 		if rest = flags.Args(); len(rest) == 0 {
