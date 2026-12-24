@@ -330,7 +330,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The network sends this for the computer's identity. Nothing on this Mac reads a cluster.
     private func networkItem() -> NSMenuItem {
         let read = { [weak self] in _ = self?.act(["do": "network"], t("正在读取…", "Reading…")) }
-        var items = [Item(t("读取状态", "Read its state"), read)]
+        var items: [NSMenuItem] = [Item(t("读取状态", "Read its state"), read)]
         if let network {
             items = [
                 Item(t("更新于 ", "As of ") + Self.clock(network.at)),
