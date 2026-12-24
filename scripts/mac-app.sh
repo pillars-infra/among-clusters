@@ -6,8 +6,10 @@
 # checks the app, and other Macs open a downloaded copy without a warning.
 # NOTARY_KEYCHAIN is the keychain file that holds them, if not the default one.
 # STORE=1 builds for the Mac App Store: in the App Sandbox, without the zip. INSTALLER_IDENTITY and
-# STORE_PROFILE (a provisioning profile) then make the package to upload.
+# STORE_PROFILE (a provisioning profile) then make the package to upload. BUILD numbers each upload
+# of the same version.
 set -euo pipefail
+[ -z "${STORE:-}" ] || export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 version=$1; mkdir -p "$2"; folder=$(cd "$2" && pwd)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a version: $version"; exit 1; }
 cd "$(dirname "$0")/.."
@@ -37,7 +39,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>Pillars</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
-<key>CFBundleVersion</key><string>${version%%-*}</string>
+<key>CFBundleVersion</key><string>${BUILD:-${version%%-*}}</string>
 <key>PillarsVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>

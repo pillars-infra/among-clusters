@@ -18,7 +18,7 @@ const probeTimeout = time.Second
 // usualPorts are those that tools for making web pages and local web apps use
 // unless told otherwise.
 func usualPorts() []int {
-	ports := []int{1234, 1313, 4000, 4173, 4200, 4321, 5000, 5500, 6006, 7860, 8188, 8787, 8888, 9000, 9090, 11434}
+	ports := []int{80, 1234, 1313, 4000, 4173, 4200, 4321, 5000, 5500, 6006, 7860, 8188, 8787, 8888, 9000, 9090, 11434}
 	for _, group := range [][2]int{{3000, 3010}, {5173, 5180}, {8000, 8010}, {8080, 8090}} {
 		for port := group[0]; port <= group[1]; port++ {
 			ports = append(ports, port)

@@ -25,7 +25,7 @@ struct Answer: Decodable {
         struct Part: Decodable { let state: String, items: [Item]?, more: Int? }
         let at: String, paths, trust, edges: Part
     }
-    var state: State?, services: [Service]?, link: String?, network: Network?, error: String?
+    var state: State?, services: [Service]?, link, page: String?, network: Network?, error: String?
 }
 
 /// The Pillars logo as lines for the menu bar: a ring around three pillars. The
@@ -225,6 +225,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let network = answer.network {
                 self.network = network
                 self.note = t("读好了，在“云端网络”里", "Done. See Cloud network")
+            }
+            if let page = answer.page.flatMap(URL.init(string:)), page.scheme == "https", !NSWorkspace.shared.open(page) {
+                self.problem = t("打不开浏览器", "Cannot open the browser")
             }
             if let link = answer.link {
                 NSPasteboard.general.clearContents()
