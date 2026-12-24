@@ -20,7 +20,12 @@ struct Answer: Decodable {
         let joined: Bool, node: String?, account: String?, signingIn: Bool?, shares: [Share], status: Status, down: [String]?, failure: String?
     }
     struct Service: Decodable { let port: Int, program: String, sensitive: String?, app: Bool? }
-    var state: State?, services: [Service]?, link: String?, error: String?
+    struct Cluster: Decodable {
+        struct Item: Decodable { let name, state: String, detail: String?, millis: Int?, ready: Int?, total: Int? }
+        struct Part: Decodable { let state: String, items: [Item]? }
+        let context, at: String, network, trust, edges: Part
+    }
+    var state: State?, services: [Service]?, link: String?, clusters: [String]?, cluster: Cluster?, error: String?
 }
 
 /// The Pillars logo as lines for the menu bar: a ring around three pillars. The
@@ -159,6 +164,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var program = Program(), timer: Timer?, item: NSStatusItem!
     private let menu = NSMenu()
     private var state: Answer.State?, services: [Answer.Service] = [], working: String?, problem: String?, stopped = false, note: String?
+    private var clusters: [String] = [], seen: [String: Answer.Cluster] = [:]
     private let checking = ProcessInfo.processInfo.environment["PILLARS_CHECK"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -182,6 +188,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh { [weak self] in
             guard let self else { return }
             if self.checking { return self.check() }
+            self.program.ask(["do": "clusters"]) { [weak self] answer in
+                self?.clusters = answer.clusters ?? []
+                self?.draw()
+            }
             // Nothing else tells a new owner where the app is.
             if self.state?.joined == false { self.item.button?.performClick(nil) }
         }
@@ -216,6 +226,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             if let state = answer.state { self.state = state }
             (self.working, self.problem) = (nil, answer.error.map(self.explain))
+            if let cluster = answer.cluster {
+                self.seen[cluster.context] = cluster
+                self.note = t("读好了，在“我的集群”里", "Done. See My clusters")
+            }
             if let link = answer.link {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
@@ -242,6 +256,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("people can have a link", "这个服务的链接已经发满，请先收回所有链接", "This service has as many links as it may have. Take them back first"),
             ("not a web page", "这不是网页，不能用链接打开", "This is not a web page, so a link cannot open it"),
             ("not shared, or", "还没有连上网络，请稍等几秒再试", "Not connected yet. Try again in a few seconds"),
+            ("does not answer, or its sign-in", "这个集群没有回应，或者登录已过期", "This cluster does not answer, or its sign-in has ended"),
             ("cannot reach the network", "连不上网络，请检查网络后重试", "Cannot reach the network. Check your connection"),
             ("--allow-lan", "这是另一台设备的地址，菜单里只能分享本机服务", "That is another device. The menu shares this Mac only"),
             ("target", "刚复制的内容不是端口或本机地址", "What you copied is not a port or an address on this Mac"),
@@ -305,12 +320,60 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Item(t("接入后，要你自己选出服务才会分享", "Nothing is shared until you pick a service")),
             ]
         }
+        if !clusters.isEmpty && !stopped && working == nil {
+            items += [.separator(), Item(t("我的集群（只看不改）", "My clusters (read only)"), items: clusters.map(cluster))]
+        }
         items.append(.separator())
         let login = Item(t("登录时打开", "Open at login")) { [weak self] in self?.toggleLogin() }
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         items.append(login)
         items.append(Item(t("停止分享并退出", "Stop sharing and quit"), key: "q") { NSApp.terminate(nil) })
         return items
+    }
+
+    // MARK: The owner's own clusters
+
+    private func cluster(_ name: String) -> NSMenuItem {
+        let read = { [weak self] in _ = self?.act(["do": "cluster", "context": name], t("正在读取 \(name)…", "Reading \(name)…")) }
+        guard let view = seen[name] else {
+            return Item(name, items: [Item(t("读取状态", "Read its state"), read), Item(t("用这台电脑上 kubectl 的权限", "Uses the permissions of kubectl on this Mac"))])
+        }
+        return Item(name, items: [
+            Item(t("读取于 ", "Read ") + Self.clock(view.at)),
+            part(t("网络体检", "Network check"), view.network), part(t("集群信任", "Cluster trust"), view.trust), part(t("公网入口", "Public entrances"), view.edges),
+            .separator(), Item(t("重新读取", "Read again"), read),
+        ])
+    }
+
+    private func part(_ title: String, _ part: Answer.Cluster.Part) -> NSMenuItem {
+        let items = part.items ?? []
+        switch part.state {
+        case "absent": return Item(title + t("：没有安装", ": not installed"))
+        case "forbidden": return Item(title + t("：没有查看权限", ": no permission to read"))
+        case "read" where items.isEmpty: return Item(title + t("：没有内容", ": nothing there"))
+        case "read": break
+        default: return Item(title + t("：没有读到", ": could not be read"))
+        }
+        let count = { (state: String) in items.filter { $0.state == state }.count }
+        let summary = [("ok", t("正常", "fine")), ("problem", t("有问题", "with problems")), ("unknown", t("未知", "unknown")), ("off", t("已停用", "off"))]
+            .filter { count($0.0) > 0 }.map { chinese ? "\(count($0.0)) 个\($0.1)" : "\(count($0.0)) \($0.1)" }.joined(separator: chinese ? "，" : ", ")
+        return Item(title + t("：", ": ") + summary, items: items.map { item in
+            var text = (["ok": "● ", "problem": "⚠︎ ", "off": "– "][item.state] ?? "? ") + item.name
+            if item.state != "ok", let detail = item.detail { text += t("：", ": ") + Self.reason(detail) }
+            if let millis = item.millis { text += t("，\(millis) 毫秒", ", \(millis) ms") }
+            if let total = item.total { text += t("，\(item.ready ?? 0)/\(total) 个服务可用", ", \(item.ready ?? 0)/\(total) services ready") }
+            return Item(text)
+        })
+    }
+
+    private static func reason(_ word: String) -> String {
+        let known: [String: (String, String)] = [
+            "NoEvidence": ("还没有测量数据", "not measured yet"), "EvidenceExpired": ("测量数据过期了", "the measurement is out of date"),
+            "RequiredEvidenceUnavailable": ("缺少测量数据", "measurements are missing"), "TLSFailedOrIncomplete": ("加密连接测试没有完成", "the encrypted connection test did not finish"),
+            "NoConnectionEvidence": ("已互信，没有近期的连接数据", "trusted, no recent connection data"), "NotConnected": ("已互信，但现在没连上", "trusted, but not connected now"),
+            "NotConfirmed": ("还没有双方确认", "not confirmed by both sides"), "Suspended": ("已暂停", "suspended"), "Disabled": ("已关闭", "turned off"), "Draining": ("正在停用", "being drained"),
+        ]
+        return known[word].map { t($0.0, $0.1) } ?? word
     }
 
     private func signIn() { act(["do": "signin"], t("正在打开浏览器…", "Opening your browser…")) }

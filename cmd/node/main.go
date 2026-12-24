@@ -39,6 +39,9 @@ const usage = `among-node connects this computer to a network, sharing only what
                                   operator allows this computer to
        --for 24h                  how long, up to 7 days
   among-node unpublish NAME       close it again; personal links stay
+  among-node clusters             name the Kubernetes clusters in your kubeconfig
+  among-node cluster NAME         read network evidence, cluster trust and public
+                                  entrances of Pillars products there; changes nothing
   among-node status               show connection, shares and approvals
   among-node stop                 disconnect; shares are kept for the next "up"
   among-node leave                disconnect and delete this computer's key and shares
@@ -68,7 +71,7 @@ func run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command, args := args[0], args[1:]
-	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1, "publish": 1, "unpublish": 1}[command]
+	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1, "publish": 1, "unpublish": 1, "cluster": 1}[command]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	allowLAN, confirmSensitive := new(bool), new(bool)
 	if command == "share" {
@@ -170,6 +173,18 @@ func run(args []string) error {
 			return err
 		}
 		return output(public)
+	case "clusters":
+		names, err := edgenode.ClusterContexts(ctx)
+		if err != nil {
+			return err
+		}
+		return output(map[string]any{"clusters": names})
+	case "cluster":
+		view, err := edgenode.LookAtCluster(ctx, values[0])
+		if err != nil {
+			return err
+		}
+		return output(view)
 	case "unpublish":
 		err = node.Unpublish(ctx, values[0])
 	case "unshare":
