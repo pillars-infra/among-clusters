@@ -19,6 +19,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       refused: [t("这个账号不在名单里", "This account is not on the list"), t("登录成功了，但邀请用的是另一个邮箱。请换一个账号，或者请邀请你的人加上这个邮箱。", "You signed in, but the invitation is for another email address. Use another account, or ask the person who invited you to add this one.")],
       unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("你的账号系统没有确认这个邮箱属于你。请先在那里完成邮箱验证，再回来登录。", "Your account provider has not confirmed that this address is yours. Verify it there, then sign in again.")],
       failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。如果一直不行，请告诉邀请你的人。", "Try again. If it keeps failing, tell the person who invited you.")],
+      "connect-failed": [t("登录没有完成", "Sign-in did not finish"), t("请关闭这个页面，回到电脑上的 Pillars 重新登录。", "Close this page and sign in again from Pillars on your computer.")],
       ready: [t("正在打开…", "Opening…")],
       "not-a-page": [t(`${share} 不是网页`, `${share} is not a web page`), t("那个地址有程序在运行，但它没有返回网页。请告诉邀请你的人检查端口。", "A program answers there, but not with a web page. Ask the person who invited you to check the port.")],
     }[state] || [t("暂时打不开", "Cannot open this right now"), t("请稍后刷新。", "Reload in a moment.")];
@@ -46,7 +47,8 @@ Pillars.visitor = (root, { secret, enter, because }) => {
     } catch { show({ state: "unknown" }); }
     if (!secret && !["closed", "sign-in"].includes(shown.state)) timer = setTimeout(check, 4000);
   };
-  if (["refused", "unverified", "failed"].includes(because)) {
+  if (because === "connect-failed") show({ state: because });
+  else if (["refused", "unverified", "failed"].includes(because)) {
     show({ state: because });
     Pillars.visitorState().then(({ backup }) => backup && show({ state: because, backup })).catch(() => {});
   }

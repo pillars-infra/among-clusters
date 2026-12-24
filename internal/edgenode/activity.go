@@ -154,7 +154,8 @@ func (r *Relay) record(by, actor, action, node, share, detail string) {
 	if err := r.activity.add(event); err != nil {
 		r.config.Log.Error("cannot save activity", "action", action, "error", err)
 	}
-	if r.notify != nil {
+	// Owners of computers connected by account open their pages themselves.
+	if r.notify != nil && (event.Action != "share-requested" || r.store.account(node) == "") {
 		r.notify.tell(event)
 	}
 }

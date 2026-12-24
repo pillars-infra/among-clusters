@@ -39,6 +39,7 @@ const (
 )
 
 // LoginConfig names the OpenID Connect provider. It is off without an issuer.
+// Without a secret the relay is a public client, which PKCE protects.
 type LoginConfig struct {
 	Issuer       string
 	ClientID     string
@@ -90,7 +91,11 @@ func (l *loginProvider) discover() (*oidc.Provider, *oauth2.Config, error) {
 		}
 		l.found = found
 	}
-	return l.found, &oauth2.Config{ClientID: l.config.ClientID, ClientSecret: l.config.ClientSecret, Endpoint: l.found.Endpoint(),
+	endpoint := l.found.Endpoint()
+	if l.config.ClientSecret == "" {
+		endpoint.AuthStyle = oauth2.AuthStyleInParams
+	}
+	return l.found, &oauth2.Config{ClientID: l.config.ClientID, ClientSecret: l.config.ClientSecret, Endpoint: endpoint,
 		RedirectURL: l.callback, Scopes: []string{oidc.ScopeOpenID, "email"}}, nil
 }
 
@@ -151,7 +156,23 @@ func validEmail(value string) (string, error) {
 // attempt is what the browser keeps while its user is at the provider.
 type attempt struct {
 	State, Nonce, Verifier string
-	Backup                 bool // which provider was asked
+	Backup                 bool            // which provider was asked
+	Connect                *connectRequest `json:",omitempty"` // set when a computer asked, not a page
+}
+
+func (a attempt) matches(state string) bool {
+	return a.State != "" && sameHash(hashSecret(a.State), hashSecret(state))
+}
+
+// takeAttempt reads what the browser kept and makes it forget.
+func (r *Relay) takeAttempt(w http.ResponseWriter, request *http.Request) (started attempt) {
+	if cookie, err := request.Cookie(r.attemptCookie()); err == nil {
+		if raw, decodeErr := base64.RawURLEncoding.DecodeString(cookie.Value); decodeErr == nil {
+			_ = json.Unmarshal(raw, &started)
+		}
+	}
+	r.setGateCookie(w, r.attemptCookie(), "", 0)
+	return started
 }
 
 func (r *Relay) attemptCookie() string {
@@ -203,24 +224,33 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
-	query := request.URL.Query()
+	if !r.beginLogin(w, host, attempt{}, request.URL.Query()) {
+		endLogin(w, loginFailed)
+	}
+}
+
+// beginLogin sends the browser to a provider. The state is who asked and a fresh
+// random part. It writes nothing if the provider does not answer.
+func (r *Relay) beginLogin(w http.ResponseWriter, who string, started attempt, query url.Values) bool {
 	login, backup := r.chooseLogin(query.Has("backup"))
 	_, config, err := login.discover()
 	if err != nil {
 		r.config.Log.Error("the login provider does not answer", "error", err)
-		endLogin(w, loginFailed)
-		return
+		return false
 	}
 	random, _ := newSecret()
 	nonce, _ := newSecret()
-	started := attempt{State: host + "." + random, Nonce: nonce, Verifier: oauth2.GenerateVerifier(), Backup: backup}
+	state := who + "." + random
+	started.State = state
+	started.Nonce, started.Verifier, started.Backup = nonce, oauth2.GenerateVerifier(), backup
 	raw, _ := json.Marshal(started)
 	r.setGateCookie(w, r.attemptCookie(), base64.RawURLEncoding.EncodeToString(raw), loginAttempt)
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(started.Verifier)}
 	if query.Has("switch") {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
-	gateRedirect(w, config.AuthCodeURL(started.State, options...))
+	gateRedirect(w, config.AuthCodeURL(state, options...))
+	return true
 }
 
 // serveLoginCallback only passes the answer on. The page it goes to is served by
@@ -229,6 +259,10 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 func (r *Relay) serveLoginCallback(w http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
 	asked, _, _ := strings.Cut(query.Get("state"), ".")
+	if asked == connectHost && r.accountsOpen(request) {
+		r.finishConnect(w, request)
+		return
+	}
 	host, ok := r.signinPage(asked)
 	if r.pageName(request) != loginHost || !ok {
 		explain(w, request, http.StatusNotFound, "closed")
@@ -249,14 +283,8 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 	// Always answered with a redirect: scripts of the shared page could read the
 	// address of a page that stays open.
 	host, query := r.pageName(request), request.URL.Query()
-	var started attempt
-	if cookie, err := request.Cookie(r.attemptCookie()); err == nil {
-		if raw, decodeErr := base64.RawURLEncoding.DecodeString(cookie.Value); decodeErr == nil {
-			_ = json.Unmarshal(raw, &started)
-		}
-	}
-	r.setGateCookie(w, r.attemptCookie(), "", 0)
-	if started.State == "" || !sameHash(hashSecret(started.State), hashSecret(query.Get("state"))) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" || started.Backup != query.Has("backup") {
+	started := r.takeAttempt(w, request)
+	if !started.matches(query.Get("state")) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" || started.Backup != query.Has("backup") {
 		endLogin(w, loginFailed)
 		return
 	}

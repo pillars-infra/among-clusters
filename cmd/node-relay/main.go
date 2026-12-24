@@ -26,6 +26,8 @@ const usage = `node-relay lets invited computers offer approved services to this
   node-relay approve --node NAME --share NAME --target IP:PORT [--for 24h] [--port N]
   node-relay withdraw --node NAME --share NAME
   node-relay revoke --node NAME
+  node-relay block-account --email ADDRESS     remove an account's computers, keep it out
+  node-relay unblock-account --email ADDRESS
   node-relay pause | resume             close every share at once, or open them again
   node-relay activity                   who did what, newest first
 
@@ -62,7 +64,7 @@ func run(args []string) error {
 	if action == "serve" {
 		return serve(ctx, flags, state, args[1:])
 	}
-	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"},
+	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}, "block-account": {"email"}, "unblock-account": {"email"},
 		"pause": {}, "resume": {}, "activity": {}, "signin": {"name"},
 		"invite-visitor": {"node", "share", "name"}, "relink-visitor": {"id"}, "remove-visitor": {"id"}}
 	needs, known := required[action]
@@ -115,6 +117,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	clientID := flags.String("login-client-id", "", "client ID at that provider; its secret comes from NODE_RELAY_LOGIN_SECRET")
 	backupIssuer := flags.String("login-backup-issuer", "", "second provider, used while the first does not answer; empty is off")
 	backupClientID := flags.String("login-backup-client-id", "", "client ID at the second provider; its secret comes from NODE_RELAY_LOGIN_BACKUP_SECRET")
+	accountComputers := flags.Int("account-computers", 0, "computers anyone who signs in at --login-issuer may connect without an invitation; 0 is off")
 	notifyLanguage := flags.String("notify-language", "en", "language of notifications: en or zh")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
@@ -127,9 +130,10 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
-		Login:       edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
-		LoginBackup: edgenode.LoginConfig{Issuer: *backupIssuer, ClientID: *backupClientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_BACKUP_SECRET")},
-		NotifyURL:   os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
+		Login:            edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
+		LoginBackup:      edgenode.LoginConfig{Issuer: *backupIssuer, ClientID: *backupClientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_BACKUP_SECRET")},
+		AccountComputers: *accountComputers,
+		NotifyURL:        os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {

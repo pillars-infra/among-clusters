@@ -102,7 +102,8 @@ Limits of this first version:
 ## The Mac app
 
 `Pillars.app` runs in the background and shows only in the menu bar: no window and no
-Dock icon. Its menu joins with an invitation code you copied, lists the services
+Dock icon. Its menu [signs in](#connect-a-computer-by-signing-in) through your browser
+or joins with an invitation code you copied, lists the services
 running on this Mac so you can share one, shows who is viewing, and stops, disconnects
 or leaves. The icon becomes an eye while someone is viewing.
 
@@ -120,7 +121,43 @@ scripts/mac-app.sh 0.1.0 dist      # Pillars.app and a zip
 
 The script opens the finished app once with an empty private folder and prints its menu. Without
 `SIGN_IDENTITY` the app is signed for local use only, and another Mac refuses to open a
-downloaded copy until it is signed with a Developer ID and notarized.
+downloaded copy. For others, set `SIGN_IDENTITY` to a Developer ID certificate and
+`NOTARY_PROFILE` to credentials saved with `xcrun notarytool store-credentials`.
+
+## Connect a computer by signing in
+
+`among-node login`, *Sign in* in the Mac app, or the panel opens the browser instead of
+asking for an invitation code. It is for networks that anyone with an account may use:
+
+```sh
+node-relay serve ... --login-issuer https://idp.example --login-client-id ID --account-computers 3
+among-node login --network https://login.share.example
+among-node share web 3000
+among-node link web              # a personal link for one person
+among-node unlink web            # take every link back
+```
+
+It uses the provider and the return address of
+[visitor sign-in](#sign-in-with-a-company-account). Without `--network` the command uses
+the public network of Pillars.
+
+No operator watches these computers, so their owners approve for themselves within limits:
+
+- Joining shares nothing. The owner picks a service, then makes a link for each person.
+- Only web pages, only by personal link, at most 10 people a page. A link lasts up to 7
+  days. Ports of remote-control services are refused.
+- The account needs a verified email address and may connect `--account-computers`
+  computers; the relay takes 200 computers of this kind in all. Leaving frees the place.
+- Names such as `mac-k3v9x2qa` are made by the relay, because they appear in addresses and
+  a computer's own name often contains its owner's.
+- `node-relay block-account --email ADDRESS` removes everything an account connected and
+  keeps it out. Disabling the account at the provider does not disconnect its computers.
+- There is no limit on traffic yet. Whoever can open accounts at the provider can use the
+  relay's connection, so choose the provider and the number with that in mind.
+
+The program opens a port on `127.0.0.1` while it waits for the browser, and only the
+program that started can use the answer (PKCE). It never sees the password or a token of
+the provider.
 
 ## Sign-in with a company account
 
@@ -132,7 +169,8 @@ Keycloak or Dex, on as many as five browsers.
    pages you share: `https://login.share.example/.pillars/callback`, where
    `share.example` is your `--visitors-url` without the `*`.
 2. Start the relay with `--login-issuer https://idp.example --login-client-id ID` and
-   the client secret in the environment variable `NODE_RELAY_LOGIN_SECRET`.
+   the client secret in the environment variable `NODE_RELAY_LOGIN_SECRET`. Leave it out if
+   the provider registered the relay as a public client.
 3. Fill in the email address in the console, or use
    `node-relay invite-visitor --node alice-mac --share web --name "Li Lei" --email li.lei@example.com`.
 

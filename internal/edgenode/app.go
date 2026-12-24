@@ -22,7 +22,7 @@ import (
 // app closes its end, however the app ended, so nothing stays shared unseen.
 func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
-	p := &Panel{node: node, life: ctx}
+	p := &Panel{node: node, life: ctx, open: OpenBrowser}
 	defer p.goodbye()
 	defer cancel()
 	p.resume()
@@ -35,6 +35,7 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 		var answer struct {
 			State    *PanelState `json:"state,omitempty"`
 			Services []Service   `json:"services,omitempty"`
+			Link     string      `json:"link,omitempty"`
 			Error    string      `json:"error,omitempty"`
 		}
 		err := json.Unmarshal(lines.Bytes(), &request)
@@ -46,6 +47,12 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 			done()
 		} else if request.Do == "services" {
 			answer.Services = LocalServices(ctx)
+		} else if request.Do == "link" {
+			var link VisitorLink
+			limited, done := context.WithTimeout(ctx, time.Minute)
+			link, err = p.node.Link(limited, request.Name)
+			done()
+			answer.Link = link.Link
 		} else if request.Do != "state" {
 			err = errors.New("unknown request")
 		}

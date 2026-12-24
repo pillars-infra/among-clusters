@@ -34,7 +34,11 @@ pages:
     backupIssuer: ""
     backupClientID: ""
     # Your Secret with the client secrets: key "login", and "login-backup" for the second.
+    # Leave it empty if the first provider registered the relay as a public client.
     existingSecret: ""
+    # How many computers anyone with an account at the provider may connect without an
+    # invitation; 0 is off. Check who can open an account there first.
+    accountComputers: 0
   proxyImage: docker.io/library/nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
 # Holds the relay's register and CA key. It is kept when the release is removed.
 storage:

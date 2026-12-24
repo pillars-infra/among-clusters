@@ -16,7 +16,7 @@ Pillars.panel = (root) => {
       body: [
         h("label", {}, t("端口或地址", "Port or address"), h("input", { type: "text", name: "target", required: true, autofocus: true, placeholder: "3000", autocomplete: "off", inputMode: "text" }), h("small", {}, t("例如你在浏览器里打开 localhost:3000，就填 3000。", "If you open localhost:3000 in your browser, enter 3000."))),
         h("label", {}, t("名称", "Name"), h("input", { type: "text", name: "name", required: true, placeholder: "web", maxLength: 40, autocomplete: "off", autocapitalize: "none" }), h("small", {}, t("小写字母、数字和连字符，对方会看到。", "Lowercase letters, digits and hyphens. Others will see it."))),
-        h("p", { className: "quiet small" }, t("管理员批准后，对方才能打开。很多开发中的服务没有登录，能打开的人就能使用全部功能。", "Others can open it only after the operator approves. Many services under development have no login, so whoever opens it can use all of it.")),
+        h("p", { className: "quiet small" }, t("对方还不能打开，要先由你给出链接或由管理员批准。很多开发中的服务没有登录，能打开的人就能使用全部功能。", "Nobody can open it until you give out a link or the operator approves. Many services under development have no login, so whoever opens it can use all of it.")),
         risk],
       action: t("请求分享", "Ask to share"),
       submit: async (form) => {
@@ -32,12 +32,25 @@ Pillars.panel = (root) => {
       h("div", { className: "link" },
         h("div", { className: "end" }, h("strong", {}, share.name), h("code", {}, share.target)),
         wire(connected), latch("shut", t("你同意", "You agreed")),
-        wire(connected && approved), latch(approved ? "shut" : "open", approved ? t("管理员批准", "Operator approved") : t("等管理员批准", "Waiting for operator")),
+        wire(connected && approved), latch(approved ? "shut" : "open", state.account ? (approved ? t("你开放了链接", "You gave out links") : t("还没有链接", "No links yet")) : approved ? t("管理员批准", "Operator approved") : t("等管理员批准", "Waiting for operator")),
         wire(connected && approved && !down),
         h("div", { className: "end" }, h("strong", { className: approved ? "" : "quiet" }, !approved ? t("还没有人能用", "Nobody yet") : status.access === "people" ? (watching ? t(`${watching} 人正在看`, `${watching} watching`) : t(`${people.length} 人可访问`, people.length === 1 ? "1 person" : `${people.length} people`)) : t("网络里的程序", "Network programs")), approved && h("span", { className: "quiet small" }, left(status.expiresAt, Date.now())))),
       down && h("p", { className: "note warn" }, t("这个服务没有运行，对方现在打不开。", "This service is not running, so others cannot open it.")),
       people.length > 0 && h("ul", { className: "people" }, people.map((person) => h("li", {}, h("span", { className: person.watching ? "dot on" : "dot" }), h("span", {}, h("b", {}, person.name), h("span", { className: "quiet small" }, person.watching ? t("正在看", "watching now") : person.lastSeen ? t(`${ago(person.lastSeen, Date.now())}看过`, `seen ${ago(person.lastSeen, Date.now())}`) : t("还没打开", "has not opened it")))))),
-      h("div", { className: "row" }, h("button", { type: "button", "data-key": `stop-${share.name}`, onclick: () => act("unshare", { name: share.name }, t(`${share.name} 已停止分享`, `${share.name} is no longer shared`)) }, t("停止分享", "Stop sharing"))));
+      h("div", { className: "row" }, state.account && h("button", { type: "button", className: "main", "data-key": `link-${share.name}`, onclick: () => link(share) }, t("给一个人生成链接", "Link for one person")),
+        state.account && approved && h("button", { type: "button", "data-key": `unlink-${share.name}`, onclick: () => act("unlink", { name: share.name }, t("所有链接已收回", "Every link is taken back")) }, t("收回所有链接", "Take back all links")),
+        h("button", { type: "button", "data-key": `stop-${share.name}`, onclick: () => act("unshare", { name: share.name }, t(`${share.name} 已停止分享`, `${share.name} is no longer shared`)) }, t("停止分享", "Stop sharing"))));
+  };
+  const signInForm = (state) => state.signingIn ? h("div", { className: "stack" }, h("p", {}, t("请在浏览器里完成登录，完成后这里会自动更新。", "Finish signing in in your browser. This page updates by itself.")), h("div", {}, h("button", { type: "button", "data-key": "cancel", onclick: () => act("cancel") }, t("取消", "Cancel")))) :
+    h("div", { className: "stack" }, h("p", {}, t("用账户登录就能接入。在你选出服务之前，对方看不到也连不上这台电脑。", "Sign in with an account to connect. Nobody can see or reach this computer until you pick a service.")), h("div", {}, h("button", { type: "button", className: "main", "data-key": "signin", onclick: () => act("signin") }, t("用账户登录", "Sign in"))),
+      h("details", {}, h("summary", {}, t("我有邀请码", "I have an invitation code")), joinForm()));
+  const link = async (share) => {
+    try {
+      const person = await call("/api/link", { name: share.name });
+      const field = h("textarea", { readOnly: true, rows: 3, "aria-label": t("链接", "Link") }, person.link);
+      view.refresh();
+      dialog({ title: t("把链接发给一个人", "Send this link to one person"), body: [h("p", {}, t("第一个打开它的浏览器会被记住，所以每个人要一条新的。最长 7 天有效。", "The first browser that opens it is remembered, so make one for each person. It lasts up to 7 days.")), field], action: t("复制链接", "Copy link"), submit: async () => { Pillars.copy(person.link, field); } });
+    } catch (error) { Pillars.toast(Pillars.explain(error)); }
   };
   const joinForm = () => {
     const problem = h("p", { className: "note warn", role: "alert", hidden: true }), button = h("button", { type: "submit", className: "main" }, t("接入", "Join"));
@@ -60,16 +73,16 @@ Pillars.panel = (root) => {
     // A half-typed invitation code must survive a redraw.
     const typed = root.querySelector("textarea")?.value;
     root.replaceChildren(
-      h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, "Pillars"), state.joined && h("span", {}, state.node), h("span", { className: "row push" }, Pillars.languageButton(() => view.redraw()),
+      h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, "Pillars"), state.joined && h("span", {}, [state.node, state.account].filter(Boolean).join(" · ")), h("span", { className: "row push" }, Pillars.languageButton(() => view.redraw()),
         state.joined && !problem && status !== "removed" && (connected || status === "connecting" ? h("button", { type: "button", "data-key": "stop", onclick: () => act("stop", {}, t("正在断开", "Disconnecting")) }, t("全部断开", "Disconnect")) : h("button", { type: "button", "data-key": "start", onclick: () => act("start") }, t("连接", "Connect")))))),
       h("main", { className: "page narrow" }, h("div", { className: "stack" }, h("h1", {}, title),
         state.failure && h("p", { className: "note warn" }, state.failure),
-        !state.joined ? joinForm() : status === "removed" ? h("div", { className: "stack" }, h("p", {}, t("要再次接入，请先清除旧的身份，再向管理员要新的邀请码。", "To join again, clear the old identity first, then ask the operator for a new code.")), h("div", {}, h("button", { type: "button", className: "main", onclick: () => act("leave") }, t("清除旧身份", "Clear old identity")))) : [
+        !state.joined ? signInForm(state) : status === "removed" ? h("div", { className: "stack" }, h("p", {}, t("要再次接入，请先清除旧的身份，再向管理员要新的邀请码。", "To join again, clear the old identity first, then ask the operator for a new code.")), h("div", {}, h("button", { type: "button", className: "main", onclick: () => act("leave") }, t("清除旧身份", "Clear old identity")))) : [
           connected && /^https?:/.test(state.status.endpoint || "") && h("p", { className: "note" }, t("你所在的网络拦截了直连，已自动改走网页通道。功能一样，可能会慢一些。", "This network blocks direct connections, so web traffic is used instead. Everything works, perhaps more slowly.")),
-          h("p", { className: "quiet" }, t("两把锁都扣上，对方才能打开。你随时可以松开自己这一把。", "Others can open a service only while both latches are closed. You can release yours at any time.")),
+          !state.account && h("p", { className: "quiet" }, t("两把锁都扣上，对方才能打开。你随时可以松开自己这一把。", "Others can open a service only while both latches are closed. You can release yours at any time.")),
           h("ul", {}, state.shares.map((share) => shareView(share, state))),
           h("div", { className: "row" }, h("button", { type: "button", className: "main", "data-key": "add", onclick: add }, t("分享一个服务", "Share a service")),
-            h("button", { type: "button", className: "plain", "data-key": "leave", onclick: () => dialog({ title: t("永久退出这个网络？", "Leave this network for good?"), body: h("p", {}, t("会删除这台电脑的身份和分享列表。再次接入需要新的邀请码。", "This deletes the computer's identity and its list of shares. Returning needs a new invitation.")), action: t("退出", "Leave"), kind: "ask", submit: async () => { await call("/api/leave"); view.refresh(); } }) }, t("永久退出", "Leave for good"))),
+            h("button", { type: "button", className: "plain", "data-key": "leave", onclick: () => dialog({ title: t("永久退出这个网络？", "Leave this network for good?"), body: h("p", {}, t("会删除这台电脑的身份和分享列表。再次接入需要重新登录或新的邀请码。", "This deletes the computer's identity and its list of shares. To return, sign in again or use a new invitation.")), action: t("退出", "Leave"), kind: "ask", submit: async () => { await call("/api/leave"); view.refresh(); } }) }, t("永久退出", "Leave for good"))),
           h("p", { className: "quiet small" }, t("这个程序关闭后，分享就会停止。", "Sharing stops when this program closes."))])));
     if (typed && root.querySelector("textarea")) root.querySelector("textarea").value = typed;
   };

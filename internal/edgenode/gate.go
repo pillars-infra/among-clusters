@@ -73,6 +73,8 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("GET "+gatePrefix+"callback", r.serveLoginCallback)
 	mux.HandleFunc("GET "+gatePrefix+backupCallback, r.serveLoginCallback)
 	mux.HandleFunc("GET "+gatePrefix+"finish", r.serveLoginFinish)
+	mux.HandleFunc("GET "+gatePrefix+"connect", r.serveConnect)
+	mux.HandleFunc("POST "+gatePrefix+"connect", r.serveConnectCode)
 	mux.HandleFunc(gatePrefix, http.NotFound)
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if strings.HasPrefix(request.URL.Path, gatePrefix) {

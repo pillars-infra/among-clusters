@@ -6,8 +6,9 @@
 {{- end }}
 {{- $login := $pages.login }}
 {{- if and $login.issuer (not $pages.enabled) }}{{ fail "pages.login needs pages.enabled" }}{{ end }}
-{{- if and $login.issuer (not (and $login.clientID $login.existingSecret)) }}{{ fail "pages.login needs clientID and existingSecret" }}{{ end }}
-{{- if and $login.backupIssuer (not (and $login.issuer $login.backupClientID)) }}{{ fail "pages.login.backupIssuer needs issuer and backupClientID" }}{{ end }}
+{{- if and $login.issuer (not $login.clientID) }}{{ fail "pages.login needs clientID" }}{{ end }}
+{{- if and $login.backupIssuer (not (and $login.issuer $login.backupClientID $login.existingSecret)) }}{{ fail "pages.login.backupIssuer needs issuer, backupClientID and existingSecret" }}{{ end }}
+{{- if and $login.accountComputers (not $login.issuer) }}{{ fail "pages.login.accountComputers needs issuer" }}{{ end }}
 {{- $selector := dict "app.kubernetes.io/name" "edge-node" "app.kubernetes.io/instance" .Release.Name }}
 {{- $labels := merge (dict "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "among-clusters") $selector }}
 {{- $name := printf "%s-relay" .Release.Name | trunc 63 | trimSuffix "-" }}
@@ -137,17 +138,18 @@ spec:
             {{- if $login.issuer }}
             - --login-issuer={{ $login.issuer }}
             - --login-client-id={{ $login.clientID }}
+            - --account-computers={{ $login.accountComputers }}
             {{- end }}
             {{- if $login.backupIssuer }}
             - --login-backup-issuer={{ $login.backupIssuer }}
             - --login-backup-client-id={{ $login.backupClientID }}
             {{- end }}
-          {{- if or .Values.networkAccess.enabled $login.issuer }}
+          {{- if or .Values.networkAccess.enabled (and $login.issuer $login.existingSecret) }}
           env:
             {{- if .Values.networkAccess.enabled }}
             - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
             {{- end }}
-            {{- if $login.issuer }}
+            {{- if and $login.issuer $login.existingSecret }}
             - {name: NODE_RELAY_LOGIN_SECRET, valueFrom: {secretKeyRef: {name: {{ $login.existingSecret }}, key: login}}}
             {{- end }}
             {{- if $login.backupIssuer }}
