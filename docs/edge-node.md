@@ -144,7 +144,8 @@ the public network of Pillars.
 No operator watches these computers, so their owners approve for themselves within limits:
 
 - Joining shares nothing. The owner picks a service, then makes a link for each person.
-- Only web pages, only by personal link, at most 10 people a page. A link lasts up to 7
+- Only web pages, only by personal link unless the operator allows
+  [public pages](#open-a-page-to-everyone), at most 10 people a page. A link lasts up to 7
   days. Ports of remote-control services are refused.
 - The account needs a verified email address and may connect `--account-computers`
   computers; the relay takes 200 computers of this kind in all. Leaving frees the place.
@@ -158,6 +159,28 @@ No operator watches these computers, so their owners approve for themselves with
 The program opens a port on `127.0.0.1` while it waits for the browser, and only the
 program that started can use the answer (PKCE). It never sees the password or a token of
 the provider.
+
+## Open a page to everyone
+
+A shared web page can have one address that needs no link, for a demo or for a program
+that calls an API:
+
+```sh
+node-relay allow-public --node NAME       # the operator, once for each computer
+among-node publish web --for 24h          # its owner, or "Open to everyone" in the Mac app
+among-node unpublish web
+```
+
+- It is off until the operator allows a computer, because anyone could use such an address
+  for a fake sign-in page. `disallow-public` closes its public pages at once.
+- It ends by itself, after 7 days at most. Personal links keep working after that.
+- A browser first shows a notice that the page runs on somebody's own computer, once a day
+  for each page. Programs that do not ask for HTML get the answer directly.
+- The page gets no `X-Pillars-Visitor` header for these visitors. Whatever the page can do,
+  anyone can do, so add a login of your own if it changes something.
+- At most 50 requests by unnamed visitors run at the same time per page. Traffic is not
+  limited otherwise.
+- `allow-public` also lets the owner of an invited computer make personal links.
 
 ## Sign-in with a company account
 

@@ -222,9 +222,6 @@ func (n *Node) Unlink(ctx context.Context, share string) error {
 
 // ask puts one question to the relay, apart from any running connection.
 func ask(ctx context.Context, member membership, request askRequest) (askResponse, error) {
-	if member.Account == "" {
-		return askResponse{}, errAccountsOnly
-	}
 	config, err := clientTLS(member.Authority, askALPN)
 	if err != nil {
 		return askResponse{}, err

@@ -53,6 +53,12 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 			link, err = p.node.Link(limited, request.Name)
 			done()
 			answer.Link = link.Link
+		} else if request.Do == "publish" {
+			var public PublicStatus
+			limited, done := context.WithTimeout(ctx, time.Minute)
+			public, err = p.node.Publish(limited, request.Name, time.Duration(request.Hours)*time.Hour)
+			done()
+			answer.Link = public.Address
 		} else if request.Do != "state" {
 			err = errors.New("unknown request")
 		}

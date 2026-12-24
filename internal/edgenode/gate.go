@@ -69,6 +69,7 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("POST "+gatePrefix+"look", func(w http.ResponseWriter, request *http.Request) { r.serveLink(w, request, false) })
 	mux.HandleFunc("POST "+gatePrefix+"open", func(w http.ResponseWriter, request *http.Request) { r.serveLink(w, request, true) })
 	mux.HandleFunc("GET "+gatePrefix+"state", r.serveGateState)
+	mux.HandleFunc("POST "+gatePrefix+"seen", r.serveNoticeSeen)
 	mux.HandleFunc("GET "+gatePrefix+"login", r.serveLoginStart)
 	mux.HandleFunc("GET "+gatePrefix+"callback", r.serveLoginCallback)
 	mux.HandleFunc("GET "+gatePrefix+backupCallback, r.serveLoginCallback)
@@ -174,6 +175,12 @@ func (r *Relay) pageState(grant Grant) string {
 func (r *Relay) serveGateState(w http.ResponseWriter, request *http.Request) {
 	person, grant, ok := r.admitted(request)
 	if !ok {
+		if person, grant, ok = r.anyone(request); ok && r.needsNoticeCookie(request) {
+			reply(w, http.StatusOK, map[string]any{"state": "notice", "node": grant.Node, "share": grant.Share})
+			return
+		}
+	}
+	if !ok {
 		reply(w, http.StatusOK, map[string]any{"state": r.outsideState(request), "backup": r.backupLogin != nil})
 		return
 	}
@@ -190,7 +197,15 @@ func explain(w http.ResponseWriter, request *http.Request, status int, state str
 }
 
 func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
-	person, grant, until, ok := r.admittedUntil(request)
+	person, grant, until, named := r.admittedUntil(request)
+	ok := named
+	if !named {
+		if person, grant, ok = r.anyone(request); ok && r.needsNotice(request) {
+			explain(w, request, http.StatusForbidden, "notice")
+			return
+		}
+		until = grant.PublicUntil
+	}
 	if !ok {
 		explain(w, request, http.StatusUnauthorized, r.outsideState(request))
 		return
@@ -209,6 +224,14 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusServiceUnavailable, state)
 		return
 	}
+	if !named {
+		if page.public.Add(1) > maxPublicRequests {
+			page.public.Add(-1)
+			replyError(w, http.StatusTooManyRequests, errors.New("too many people are using this page right now; try again in a moment"))
+			return
+		}
+		defer page.public.Add(-1)
+	}
 	started := r.config.now()
 	ctx, cancel := context.WithTimeout(request.Context(), until.Sub(started))
 	defer cancel()
@@ -223,7 +246,11 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 			Status: counted.status, Millis: r.config.now().Sub(started).Milliseconds(), Bytes: counted.bytes})
 	}()
 	// Looked up again now that a removal can cancel this request.
-	if again, _, still := r.admitted(request); !still || again.ID != person.ID {
+	again, _, still := r.admitted(request)
+	if !named {
+		again, _, still = r.anyone(request)
+	}
+	if !still || again.ID != person.ID {
 		explain(counted, request, http.StatusUnauthorized, "closed")
 		return
 	}
@@ -372,7 +399,7 @@ func (r *Relay) newPageProxy(life context.Context, grant Grant) *httputil.Revers
 			cookies := p.Out.Cookies()
 			p.Out.Header.Del("Cookie")
 			for _, cookie := range cookies {
-				if cookie.Name != r.gateCookie() {
+				if cookie.Name != r.gateCookie() && cookie.Name != r.noticeCookie() {
 					p.Out.AddCookie(cookie)
 				}
 			}
@@ -382,7 +409,9 @@ func (r *Relay) newPageProxy(life context.Context, grant Grant) *httputil.Revers
 				}
 			}
 			name, _ := p.In.Context().Value(visitorKey{}).(string)
-			p.Out.Header.Set(visitorHeader, url.PathEscape(name))
+			if name != "" { // nobody is named on a public page
+				p.Out.Header.Set(visitorHeader, url.PathEscape(name))
+			}
 		},
 		ModifyResponse: func(response *http.Response) error {
 			for _, prefix := range own {
@@ -393,7 +422,7 @@ func (r *Relay) newPageProxy(life context.Context, grant Grant) *httputil.Revers
 			cookies := response.Cookies()
 			response.Header.Del("Set-Cookie")
 			for _, cookie := range cookies {
-				if cookie.Name != r.gateCookie() {
+				if cookie.Name != r.gateCookie() && cookie.Name != r.noticeCookie() {
 					cookie.Domain = "" // it belongs to this page's own address
 					response.Header.Add("Set-Cookie", cookie.String())
 				}

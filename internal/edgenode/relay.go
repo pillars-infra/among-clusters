@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -65,6 +66,7 @@ type publication struct {
 	grant    Grant
 	listener net.Listener           // for AccessNetwork
 	proxy    *httputil.ReverseProxy // for AccessPeople
+	public   atomic.Int64           // requests by unnamed visitors now
 	life     context.Context
 	cancel   context.CancelFunc
 }
@@ -463,11 +465,12 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 	r.closeMismatchedLocked()
 	r.mu.Unlock()
 	r.recordShareChanges(current.node, previous, shares, reported)
-	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints}
+	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints, MayPublish: r.store.mayPublish(current.node)}
 	for name, target := range shares {
 		status := ShareStatus{Name: name, State: "pending"}
 		if grant, ok := r.store.grant(current.node, name); ok && grant.Target == target {
 			status.State, status.ExpiresAt, status.Access = "approved", &grant.ExpiresAt, grant.access()
+			status.Public = r.publicStatus(grant)
 			for _, person := range r.visitorViews(current.node, name) {
 				status.People = append(status.People, PersonStatus{Name: person.Name, Watching: person.State == "watching", LastSeen: person.LastSeen})
 			}
@@ -543,7 +546,13 @@ func (r *Relay) reconcile() {
 		return
 	}
 	active := r.store.activeGrants()
-	r.visits.keepOnly(r.store.visitorIDs(), active)
+	known := r.store.visitorIDs()
+	for _, grant := range active {
+		if r.config.now().Before(grant.PublicUntil) {
+			known[publicVisitor(grant)] = true
+		}
+	}
+	r.visits.keepOnly(known, active)
 	if r.notify != nil {
 		r.remind(active)
 	}
@@ -681,8 +690,8 @@ func (r *Relay) Approve(node, share, expectTarget, access string, port int, ttl 
 	previous, renewing := active[key]
 	renewing = renewing && previous.access() == access && previous.Target == target
 	if access == AccessPeople {
-		if grant.Host = previous.Host; !renewing {
-			grant.Host = newVisitorHost(share, node)
+		if grant.Host, grant.PublicUntil = previous.Host, previous.PublicUntil; !renewing {
+			grant.Host, grant.PublicUntil = newVisitorHost(share, node), time.Time{}
 		}
 	} else {
 		if port == 0 {
@@ -788,6 +797,7 @@ type ShareView struct {
 	Access    string        `json:"access,omitempty"`
 	Down      bool          `json:"down,omitempty"` // the service did not answer on the computer
 	Visitors  []VisitorView `json:"visitors,omitempty"`
+	Public    *PublicStatus `json:"public,omitempty"` // set while everyone can open it
 }
 type NodeView struct {
 	Name       string      `json:"name"`
@@ -796,6 +806,7 @@ type NodeView struct {
 	Version    string      `json:"version,omitempty"`
 	EnrolledAt time.Time   `json:"enrolledAt"`
 	Account    string      `json:"account,omitempty"` // whose sign-in connected it
+	MayPublish bool        `json:"mayPublish,omitempty"`
 	Shares     []ShareView `json:"shares"`
 }
 
@@ -806,7 +817,7 @@ func (r *Relay) Nodes() []NodeView {
 	grants := r.store.activeGrants()
 	views := []NodeView{}
 	for _, name := range names {
-		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Account: records[name].Account, Shares: []ShareView{}}
+		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Account: records[name].Account, MayPublish: records[name].MayPublish, Shares: []ShareView{}}
 		offered, down := map[string]string{}, map[string]bool{}
 		if current := r.sessions[name]; current != nil {
 			view.Online, view.Platform, view.Version, offered, down = true, current.platform, current.version, current.shares, current.down
@@ -816,6 +827,7 @@ func (r *Relay) Nodes() []NodeView {
 			if grant, ok := grants[grantKey(name, share)]; ok {
 				item.State, item.Access = "changed", grant.access()
 				if item.Access == AccessPeople {
+					item.Public = r.publicStatus(grant)
 					item.Visitors = r.visitorViews(name, share)
 				}
 				if grant.Target == target {

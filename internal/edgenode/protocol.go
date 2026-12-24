@@ -161,6 +161,8 @@ type syncResponse struct {
 	CertificatePEM []byte        `json:"certificatePem,omitempty"`
 	// Endpoints are the relay's current addresses, for computers invited earlier.
 	Endpoints []string `json:"endpoints,omitempty"`
+	// MayPublish tells the owner that the operator lets them open pages to everyone.
+	MayPublish bool `json:"mayPublish,omitempty"`
 }
 
 // ShareStatus is what the relay tells the computer about one of its shares.
@@ -171,6 +173,7 @@ type ShareStatus struct {
 	Access    string     `json:"access,omitempty"`
 	// People lists who may open an approved page, so its owner knows too.
 	People []PersonStatus `json:"people,omitempty"`
+	Public *PublicStatus  `json:"public,omitempty"` // set while everyone can open it
 }
 
 type PersonStatus struct {

@@ -2,7 +2,6 @@ package edgenode
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
@@ -261,12 +260,14 @@ func (r *Relay) BlockAccount(account string, blocked bool) error {
 // askRequest is one question from a computer outside its session, so that every
 // among-node command can ask it.
 type askRequest struct {
-	Do    string `json:"do"` // leave, link or unlink
-	Share string `json:"share,omitempty"`
+	Do      string `json:"do"` // leave, link, unlink, publish or unpublish
+	Share   string `json:"share,omitempty"`
+	Seconds int64  `json:"seconds,omitempty"` // how long to publish
 }
 type askResponse struct {
-	Error string       `json:"error,omitempty"`
-	Link  *VisitorLink `json:"link,omitempty"`
+	Error  string        `json:"error,omitempty"`
+	Link   *VisitorLink  `json:"link,omitempty"`
+	Public *PublicStatus `json:"public,omitempty"`
 }
 
 func (r *Relay) serveAsk(ctx context.Context, connection *quic.Conn) {
@@ -280,62 +281,56 @@ func (r *Relay) serveAsk(ctx context.Context, connection *quic.Conn) {
 		if readMessage(stream, &request) != nil {
 			return nil
 		}
-		link, err := r.answerAsk(node, public, request)
+		answer, err := r.answerAsk(node, request)
 		if err != nil {
 			return askResponse{Error: err.Error()}
 		}
-		return askResponse{Link: link}
+		return answer
 	})
 }
 
-func (r *Relay) answerAsk(node string, public ed25519.PublicKey, request askRequest) (*VisitorLink, error) {
-	account := r.store.account(node)
-	if account == "" {
-		return nil, errAccountsOnly
+func (r *Relay) answerAsk(node string, request askRequest) (askResponse, error) {
+	none := askResponse{}
+	// An operator who lets a computer publish also lets its owner make links.
+	if r.store.account(node) == "" && (request.Do == "leave" || !r.store.mayPublish(node)) {
+		if request.Do == "publish" {
+			return none, errPublicOff
+		}
+		return none, errAccountsOnly
 	}
 	switch request.Do {
 	case "leave":
 		r.record(byComputer, node, "computer-left", node, "", "")
-		return nil, r.Revoke(node)
+		return none, r.Revoke(node)
 	case "link":
-		return r.linkForOwner(node, request.Share)
+		link, err := r.linkForOwner(node, request.Share)
+		return askResponse{Link: link}, err
+	case "publish":
+		grant, err := r.publishForOwner(node, request.Share, time.Duration(min(request.Seconds, int64(MaxGrantTTL/time.Second)))*time.Second)
+		return askResponse{Public: r.publicStatus(grant)}, err
+	case "unpublish":
+		return none, r.unpublish(node, request.Share)
 	case "unlink":
 		err := r.Withdraw(node, request.Share)
 		if err == nil {
 			r.record(byComputer, node, "links-removed", node, request.Share, "")
 		}
-		return nil, err
+		return none, err
 	}
-	return nil, errors.New("the network does not know this request; update the relay")
+	return none, errors.New("the network does not know this request; update the relay")
 }
 
-// linkForOwner opens a page for one more person. The owner's own request takes
-// the place of an operator's approval, for a web page and a week only.
+// linkForOwner opens a page for one more person.
 func (r *Relay) linkForOwner(node, share string) (*VisitorLink, error) {
-	r.mu.Lock()
-	target := ""
-	if current := r.sessions[node]; current != nil {
-		target = current.shares[share]
-	}
-	r.mu.Unlock()
-	if target == "" {
-		return nil, fmt.Errorf("%q is not shared, or this computer is not connected", share)
-	}
-	grant, active := r.store.grant(node, share)
-	if active && grant.access() != AccessPeople {
-		return nil, errors.New("the network operator opened this service in another way")
-	}
 	people := r.store.visitors(node, share)
-	if !active || grant.Target != target {
+	if grant, active := r.store.grant(node, share); !active || grant.Target != r.offered(node, share) {
 		people = nil // a new approval starts with an empty list
 	}
 	if len(people) >= maxAccountPeople {
 		return nil, fmt.Errorf("at most %d people can have a link; take all links back to start again", maxAccountPeople)
 	}
-	if !active || grant.Target != target || grant.ExpiresAt.Sub(r.config.now()) < accountRenewBefore {
-		if _, err := r.Approve(node, share, target, AccessPeople, 0, accountShareTTL); err != nil {
-			return nil, err
-		}
+	if _, err := r.approveForOwner(node, share, r.config.now().Add(accountRenewBefore)); err != nil {
+		return nil, err
 	}
 	name := ""
 	for number := 1; name == "" || slices.ContainsFunc(people, func(v visitor) bool { return v.Name == name }); number++ {

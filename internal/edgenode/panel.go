@@ -129,6 +129,7 @@ type PanelInput struct {
 	Target           string `json:"target"`
 	AllowLAN         bool   `json:"allowLan"`
 	ConfirmSensitive bool   `json:"confirmSensitive"`
+	Hours            int    `json:"hours"` // how long to publish
 }
 
 func (p *Panel) state() (PanelState, error) {
@@ -183,9 +184,10 @@ var panelActions = map[string]func(*Panel, context.Context, PanelInput) error{
 		p.connect(true)
 		return nil
 	},
-	"signin": func(p *Panel, _ context.Context, _ PanelInput) error { return p.signIn() },
-	"cancel": func(p *Panel, _ context.Context, _ PanelInput) error { return p.cancelSignIn() },
-	"unlink": func(p *Panel, ctx context.Context, in PanelInput) error { return p.node.Unlink(ctx, in.Name) },
+	"signin":    func(p *Panel, _ context.Context, _ PanelInput) error { return p.signIn() },
+	"cancel":    func(p *Panel, _ context.Context, _ PanelInput) error { return p.cancelSignIn() },
+	"unlink":    func(p *Panel, ctx context.Context, in PanelInput) error { return p.node.Unlink(ctx, in.Name) },
+	"unpublish": func(p *Panel, ctx context.Context, in PanelInput) error { return p.node.Unpublish(ctx, in.Name) },
 	"share": func(p *Panel, _ context.Context, in PanelInput) error {
 		_, err := p.node.Share(in.Name, in.Target, in.AllowLAN, in.ConfirmSensitive)
 		return err

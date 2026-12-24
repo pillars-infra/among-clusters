@@ -28,6 +28,8 @@ const usage = `node-relay lets invited computers offer approved services to this
   node-relay revoke --node NAME
   node-relay block-account --email ADDRESS     remove an account's computers, keep it out
   node-relay unblock-account --email ADDRESS
+  node-relay allow-public --node NAME   let its owner open web pages to everyone
+  node-relay disallow-public --node NAME
   node-relay pause | resume             close every share at once, or open them again
   node-relay activity                   who did what, newest first
 
@@ -64,7 +66,7 @@ func run(args []string) error {
 	if action == "serve" {
 		return serve(ctx, flags, state, args[1:])
 	}
-	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}, "block-account": {"email"}, "unblock-account": {"email"},
+	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}, "block-account": {"email"}, "unblock-account": {"email"}, "allow-public": {"node"}, "disallow-public": {"node"},
 		"pause": {}, "resume": {}, "activity": {}, "signin": {"name"},
 		"invite-visitor": {"node", "share", "name"}, "relink-visitor": {"id"}, "remove-visitor": {"id"}}
 	needs, known := required[action]
