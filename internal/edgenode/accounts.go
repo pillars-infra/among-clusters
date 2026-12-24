@@ -80,7 +80,7 @@ func (r *Relay) serveConnect(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
 		return
 	}
-	if !r.beginLogin(w, attempt{State: connectHost, Connect: &asked}, query) {
+	if !r.beginLogin(w, connectHost, attempt{Connect: &asked}, query) {
 		asked.answer(w, "error", loginFailed)
 	}
 }

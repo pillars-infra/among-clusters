@@ -224,14 +224,14 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
-	if !r.beginLogin(w, attempt{State: host}, request.URL.Query()) {
+	if !r.beginLogin(w, host, attempt{}, request.URL.Query()) {
 		endLogin(w, loginFailed)
 	}
 }
 
-// beginLogin sends the browser to a provider. State says who asked, and gets a
-// random part here. It writes nothing if the provider does not answer.
-func (r *Relay) beginLogin(w http.ResponseWriter, started attempt, query url.Values) bool {
+// beginLogin sends the browser to a provider. The state is who asked and a fresh
+// random part. It writes nothing if the provider does not answer.
+func (r *Relay) beginLogin(w http.ResponseWriter, who string, started attempt, query url.Values) bool {
 	login, backup := r.chooseLogin(query.Has("backup"))
 	_, config, err := login.discover()
 	if err != nil {
@@ -240,7 +240,8 @@ func (r *Relay) beginLogin(w http.ResponseWriter, started attempt, query url.Val
 	}
 	random, _ := newSecret()
 	nonce, _ := newSecret()
-	started.State += "." + random
+	state := who + "." + random
+	started.State = state
 	started.Nonce, started.Verifier, started.Backup = nonce, oauth2.GenerateVerifier(), backup
 	raw, _ := json.Marshal(started)
 	r.setGateCookie(w, r.attemptCookie(), base64.RawURLEncoding.EncodeToString(raw), loginAttempt)
@@ -248,7 +249,7 @@ func (r *Relay) beginLogin(w http.ResponseWriter, started attempt, query url.Val
 	if query.Has("switch") {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
-	gateRedirect(w, config.AuthCodeURL(started.State, options...))
+	gateRedirect(w, config.AuthCodeURL(state, options...))
 	return true
 }
 
