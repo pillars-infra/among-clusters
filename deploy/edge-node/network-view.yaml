@@ -1,0 +1,86 @@
+# Optional, next to pages.yaml: the state of this network for chosen computers.
+# See docs/edge-node.md#see-the-state-of-the-network. The relay itself, which faces
+# the internet, gets no access to the cluster.
+#
+# Replace API_CIDR with the address of the Kubernetes API as pods reach it
+# (kubectl get endpointslices kubernetes -n default), API_PORT with its port and
+# RELAY_IMAGE with the relay's image. Then add to the relay container in pages.yaml:
+#   args:         - --network-file=/network/network.json
+#   volumeMounts: - {name: network, mountPath: /network, readOnly: true}
+# and to its volumes:
+#   - {name: network, configMap: {name: network-view, optional: true}}
+#
+# Cilium does not match its own machines by address. There, add a CiliumNetworkPolicy
+# for the same pods with egress: [{toEntities: [kube-apiserver]}].
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: network-view, namespace: edge-node-pages}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: edge-node-network-view}
+rules:
+  - {apiGroups: [networking.advfab.org], resources: [networkpathassessments], verbs: [list]}
+  - {apiGroups: [networking.re8ch.com], resources: [publicedges], verbs: [list]}
+  - {apiGroups: [peering.re8ch.com], resources: [peers, authenticatedlinks], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: edge-node-network-view}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edge-node-network-view}
+subjects: [{kind: ServiceAccount, name: network-view, namespace: edge-node-pages}]
+---
+# Its data is left out, so applying this again keeps the current summary.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: network-view, namespace: edge-node-pages}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: network-view, namespace: edge-node-pages}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [network-view], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: network-view, namespace: edge-node-pages}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: network-view}
+subjects: [{kind: ServiceAccount, name: network-view, namespace: edge-node-pages}]
+---
+# pages.yaml opens port 8449 to every pod of the namespace; nothing listens on it here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: network-view, namespace: edge-node-pages}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: node-network-view}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ipBlock: {cidr: API_CIDR}}]
+      ports: [{protocol: TCP, port: API_PORT}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: network-view
+  namespace: edge-node-pages
+  labels: {app.kubernetes.io/name: node-network-view, app.kubernetes.io/part-of: among-clusters}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: node-network-view}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: node-network-view, app.kubernetes.io/part-of: among-clusters}
+    spec:
+      serviceAccountName: network-view
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: watch
+          image: RELAY_IMAGE
+          command: [/node-relay]
+          args: [watch, --configmap=network-view]
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

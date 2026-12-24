@@ -265,9 +265,10 @@ type askRequest struct {
 	Seconds int64  `json:"seconds,omitempty"` // how long to publish
 }
 type askResponse struct {
-	Error  string        `json:"error,omitempty"`
-	Link   *VisitorLink  `json:"link,omitempty"`
-	Public *PublicStatus `json:"public,omitempty"`
+	Network *NetworkView  `json:"network,omitempty"`
+	Error   string        `json:"error,omitempty"`
+	Link    *VisitorLink  `json:"link,omitempty"`
+	Public  *PublicStatus `json:"public,omitempty"`
 }
 
 func (r *Relay) serveAsk(ctx context.Context, connection *quic.Conn) {
@@ -291,6 +292,10 @@ func (r *Relay) serveAsk(ctx context.Context, connection *quic.Conn) {
 
 func (r *Relay) answerAsk(node string, request askRequest) (askResponse, error) {
 	none := askResponse{}
+	if request.Do == "network" {
+		view, err := r.networkFor(node)
+		return askResponse{Network: view}, err
+	}
 	// An operator who lets a computer publish also lets its owner make links.
 	if r.store.account(node) == "" && (request.Do == "leave" || !r.store.mayPublish(node)) {
 		if request.Do == "publish" {

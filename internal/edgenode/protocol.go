@@ -163,6 +163,8 @@ type syncResponse struct {
 	Endpoints []string `json:"endpoints,omitempty"`
 	// MayPublish tells the owner that the operator lets them open pages to everyone.
 	MayPublish bool `json:"mayPublish,omitempty"`
+	// MayLook tells the owner that the operator shows them the state of the network.
+	MayLook bool `json:"mayLook,omitempty"`
 }
 
 // ShareStatus is what the relay tells the computer about one of its shares.

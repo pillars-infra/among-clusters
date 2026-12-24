@@ -29,6 +29,7 @@ type nodeRecord struct {
 	EnrolledAt time.Time         `json:"enrolledAt"`
 	Account    string            `json:"account,omitempty"`    // whose sign-in connected it; empty if an operator invited it
 	MayPublish bool              `json:"mayPublish,omitempty"` // its owner may open pages to everyone
+	MayLook    bool              `json:"mayLook,omitempty"`    // it may see the state of the network
 }
 
 // Grant is the operator's time-limited approval of one exact share target.

@@ -153,6 +153,8 @@ Pillars.console = (root) => {
       "link-refused": [`有人想用另一个浏览器打开 ${who} 的 ${share} 链接，已拦下（${detail}）`, `Blocked another browser from using ${who}'s ${share} link (${detail})`],
       "signed-in": [`${who} 登录后打开了 ${share}（${detail}）`, `${who} signed in to ${share} (${detail})`],
       "login-refused": [`${who} 想打开 ${share}，但不在名单里（${detail}）`, `${who} tried to open ${share} but is not on the list (${detail})`],
+      "network-allowed": [`${who} 允许 ${node} 查看云端网络状态`, `${who} let ${node} see the state of the network`],
+      "network-disallowed": [`${who} 不再允许 ${node} 查看云端网络状态`, `${who} stopped ${node} seeing the state of the network`],
       "public-allowed": [`${who} 允许 ${node} 公开网页`, `${who} let ${node} open pages to everyone`],
       "public-disallowed": [`${who} 不再允许 ${node} 公开网页`, `${who} no longer lets ${node} open pages to everyone`],
       "page-public": [`${node} 把 ${share} 公开给所有人，到 ${clock(detail)}`, `${node} opened ${share} to everyone until ${clock(detail)}`],

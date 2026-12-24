@@ -3,7 +3,7 @@
     "joined": true, "node": "sample-mac", "account": "person@example.com",
     "shares": [{"name": "demo", "target": "127.0.0.1:4321"}, {"name": "notes", "target": "127.0.0.1:3000"}],
     "status": {
-      "state": "connected", "mayPublish": true,
+      "state": "connected", "mayPublish": true, "mayLook": true,
       "shares": [
         {"name": "demo", "state": "approved", "access": "people", "expiresAt": "2030-01-02T10:00:00Z", "people": [{"name": "Guest 1", "watching": false}],
          "public": {"address": "https://demo.share.example/", "until": "2030-01-01T10:00:00Z", "watching": true, "requests": 3}},
@@ -12,11 +12,10 @@
     }
   },
   "services": [{"port": 8080, "program": "node"}, {"port": 5900, "program": "vnc", "sensitive": "screen sharing"}],
-  "clusters": ["home", "office"],
-  "cluster": {
-    "context": "home", "at": "2030-01-01T09:00:00Z",
-    "network": {"state": "read", "items": [
-      {"name": "node-b", "state": "unknown", "detail": "EvidenceExpired"}, {"name": "node-a", "state": "ok", "detail": "PathEvidenceReady"}]},
+  "network": {
+    "at": "2030-01-01T09:00:00Z",
+    "paths": {"state": "read", "items": [
+      {"name": "node-b", "state": "unknown", "detail": "EvidenceExpired"}, {"name": "node-a", "state": "ok", "detail": "PathEvidenceReady"}], "more": 2},
     "trust": {"state": "read", "items": [
       {"name": "branch", "state": "problem", "detail": "NotConnected"}, {"name": "partner", "state": "ok", "detail": "Connected", "millis": 29}]},
     "edges": {"state": "absent"}

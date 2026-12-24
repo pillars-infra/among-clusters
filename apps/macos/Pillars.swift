@@ -16,16 +16,16 @@ struct Answer: Decodable {
             let name, state: String, expiresAt: String?, access: String?, people: [Person]?
             let `public`: Public? // set while anyone can open it
         }
-        struct Status: Decodable { let state: String; let shares: [ShareStatus]?; let mayPublish: Bool? }
+        struct Status: Decodable { let state: String; let shares: [ShareStatus]?; let mayPublish, mayLook: Bool? }
         let joined: Bool, node: String?, account: String?, signingIn: Bool?, shares: [Share], status: Status, down: [String]?, failure: String?
     }
     struct Service: Decodable { let port: Int, program: String, sensitive: String?, app: Bool? }
-    struct Cluster: Decodable {
+    struct Network: Decodable {
         struct Item: Decodable { let name, state: String, detail: String?, millis: Int?, ready: Int?, total: Int? }
-        struct Part: Decodable { let state: String, items: [Item]? }
-        let context, at: String, network, trust, edges: Part
+        struct Part: Decodable { let state: String, items: [Item]?, more: Int? }
+        let at: String, paths, trust, edges: Part
     }
-    var state: State?, services: [Service]?, link: String?, clusters: [String]?, cluster: Cluster?, error: String?
+    var state: State?, services: [Service]?, link: String?, network: Network?, error: String?
 }
 
 /// The Pillars logo as lines for the menu bar: a ring around three pillars. The
@@ -164,7 +164,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var program = Program(), timer: Timer?, item: NSStatusItem!
     private let menu = NSMenu()
     private var state: Answer.State?, services: [Answer.Service] = [], working: String?, problem: String?, stopped = false, note: String?
-    private var clusters: [String] = [], seen: [String: Answer.Cluster] = [:]
+    private var network: Answer.Network?
     private let checking = ProcessInfo.processInfo.environment["PILLARS_CHECK"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -188,10 +188,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh { [weak self] in
             guard let self else { return }
             if self.checking { return self.check() }
-            self.program.ask(["do": "clusters"]) { [weak self] answer in
-                self?.clusters = answer.clusters ?? []
-                self?.draw()
-            }
             // Nothing else tells a new owner where the app is.
             if self.state?.joined == false { self.item.button?.performClick(nil) }
         }
@@ -226,9 +222,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             if let state = answer.state { self.state = state }
             (self.working, self.problem) = (nil, answer.error.map(self.explain))
-            if let cluster = answer.cluster {
-                self.seen[cluster.context] = cluster
-                self.note = t("读好了，在“我的集群”里", "Done. See My clusters")
+            if let network = answer.network {
+                self.network = network
+                self.note = t("读好了，在“云端网络”里", "Done. See Cloud network")
             }
             if let link = answer.link {
                 NSPasteboard.general.clearContents()
@@ -256,7 +252,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("people can have a link", "这个服务的链接已经发满，请先收回所有链接", "This service has as many links as it may have. Take them back first"),
             ("not a web page", "这不是网页，不能用链接打开", "This is not a web page, so a link cannot open it"),
             ("not shared, or", "还没有连上网络，请稍等几秒再试", "Not connected yet. Try again in a few seconds"),
-            ("does not answer, or its sign-in", "这个集群没有回应，或者登录已过期", "This cluster does not answer, or its sign-in has ended"),
+            ("may not see the state", "网络管理员还没有允许这台电脑查看", "The network's operator has not allowed this computer to look"),
+            ("no current state", "云端暂时没有最新状态，请过几分钟再试", "The network has no current state. Try again in a few minutes"),
             ("cannot reach the network", "连不上网络，请检查网络后重试", "Cannot reach the network. Check your connection"),
             ("--allow-lan", "这是另一台设备的地址，菜单里只能分享本机服务", "That is another device. The menu shares this Mac only"),
             ("target", "刚复制的内容不是端口或本机地址", "What you copied is not a port or an address on this Mac"),
@@ -320,9 +317,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Item(t("接入后，要你自己选出服务才会分享", "Nothing is shared until you pick a service")),
             ]
         }
-        if !clusters.isEmpty && !stopped && working == nil {
-            items += [.separator(), Item(t("我的集群（只看不改）", "My clusters (read only)"), items: clusters.map(cluster))]
-        }
         items.append(.separator())
         let login = Item(t("登录时打开", "Open at login")) { [weak self] in self?.toggleLogin() }
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -331,21 +325,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return items
     }
 
-    // MARK: The owner's own clusters
+    // MARK: The network's own state
 
-    private func cluster(_ name: String) -> NSMenuItem {
-        let read = { [weak self] in _ = self?.act(["do": "cluster", "context": name], t("正在读取 \(name)…", "Reading \(name)…")) }
-        guard let view = seen[name] else {
-            return Item(name, items: [Item(t("读取状态", "Read its state"), read), Item(t("用这台电脑上 kubectl 的权限", "Uses the permissions of kubectl on this Mac"))])
+    /// The network sends this for the computer's identity. Nothing on this Mac reads a cluster.
+    private func networkItem() -> NSMenuItem {
+        let read = { [weak self] in _ = self?.act(["do": "network"], t("正在读取…", "Reading…")) }
+        var items: [NSMenuItem] = [Item(t("读取状态", "Read its state"), read)]
+        if let network {
+            items = [
+                Item(t("更新于 ", "As of ") + Self.clock(network.at)),
+                part(t("网络体检", "Network check"), network.paths), part(t("集群信任", "Cluster trust"), network.trust), part(t("公网入口", "Public entrances"), network.edges),
+                .separator(), Item(t("重新读取", "Read again"), read),
+            ]
         }
-        return Item(name, items: [
-            Item(t("读取于 ", "Read ") + Self.clock(view.at)),
-            part(t("网络体检", "Network check"), view.network), part(t("集群信任", "Cluster trust"), view.trust), part(t("公网入口", "Public entrances"), view.edges),
-            .separator(), Item(t("重新读取", "Read again"), read),
-        ])
+        return Item(t("云端网络（只看不改）", "Cloud network (read only)"), items: items)
     }
 
-    private func part(_ title: String, _ part: Answer.Cluster.Part) -> NSMenuItem {
+    private func part(_ title: String, _ part: Answer.Network.Part) -> NSMenuItem {
         let items = part.items ?? []
         switch part.state {
         case "absent": return Item(title + t("：没有安装", ": not installed"))
@@ -363,7 +359,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let millis = item.millis { text += t("，\(millis) 毫秒", ", \(millis) ms") }
             if let total = item.total { text += t("，\(item.ready ?? 0)/\(total) 个服务可用", ", \(item.ready ?? 0)/\(total) services ready") }
             return Item(text)
-        })
+        } + (part.more.map { [Item(t("还有 \($0) 个没有列出", "\($0) more not listed"))] } ?? []))
     }
 
     private static func reason(_ word: String) -> String {
@@ -387,6 +383,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let account = state.account { items.append(Item(t("账户：", "Account: ") + account)) }
         items += state.shares.map { share($0, state) }
         items.append(Item(t("分享一个服务", "Share a service"), items: choices(state)))
+        if state.status.mayLook == true { items.append(networkItem()) }
         items.append(.separator())
         if ["connected", "connecting"].contains(state.status.state) {
             items.append(Item(t("全部断开", "Disconnect")) { [weak self] in self?.act(["do": "stop"], t("正在断开…", "Disconnecting…")) })
@@ -423,7 +420,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             items += publicItems(share, status?.public, state)
         }
         items.append(Item(t("停止分享", "Stop sharing")) { [weak self] in self?.act(["do": "unshare", "name": share.name], t("正在停止…", "Stopping…")) })
-        return Item("\(share.name)：\(summary)", items: items)
+        return Item("\(share.name)\(t("：", ": "))\(summary)", items: items)
     }
 
     /// Opening a page to everyone, where the network's operator allows it.
@@ -529,8 +526,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         print("menu:")
         show(menu, "  ")
         if let data = FileManager.default.contents(atPath: folder + "/sample.json") {
-            guard let sample = try? JSONDecoder().decode(Answer.self, from: data), let cluster = sample.cluster else { print("the sample is unreadable"); exit(1) }
-            (state, services, clusters, seen) = (sample.state, sample.services ?? [], sample.clusters ?? [], [cluster.context: cluster])
+            guard let sample = try? JSONDecoder().decode(Answer.self, from: data), sample.network != nil else { print("the sample is unreadable"); exit(1) }
+            (state, services, network) = (sample.state, sample.services ?? [], sample.network)
             draw()
             print("sample menu:")
             show(menu, "  ")

@@ -57,7 +57,7 @@ wait $check || { cat "$work/check/said"; exit 1; }
 cat "$work/check/said"
 [ "$(ls "$work"/check/*.png | wc -l)" -eq 6 ] || { echo "The menu bar icons were not drawn"; exit 1; }
 grep -q "Sign in\|用账户登录" "$work/check/said" || { echo "The menu does not offer to sign in"; exit 1; }
-for words in "Open to everyone\|公开给所有人" "Copy the public address\|复制公开地址" "My clusters\|我的集群" "Cluster trust\|集群信任"; do
+for words in "Open to everyone\|公开给所有人" "Copy the public address\|复制公开地址" "Cloud network\|云端网络" "Cluster trust\|集群信任"; do
   grep -q "$words" "$work/check/said" || { echo "The sample menu lacks: $words"; exit 1; }
 done
 if pgrep -f "$app/Contents/MacOS/among-node" >/dev/null; then echo "The program outlived the app"; exit 1; fi

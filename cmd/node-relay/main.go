@@ -30,6 +30,9 @@ const usage = `node-relay lets invited computers offer approved services to this
   node-relay unblock-account --email ADDRESS
   node-relay allow-public --node NAME   let its owner open web pages to everyone
   node-relay disallow-public --node NAME
+  node-relay allow-network --node NAME  let it see path checks, cluster trust and
+                                        public entrances; needs --network-file
+  node-relay disallow-network --node NAME
   node-relay pause | resume             close every share at once, or open them again
   node-relay activity                   who did what, newest first
 
@@ -39,6 +42,9 @@ Web pages, when serve runs with --console and --visitors:
   node-relay invite-visitor --node NAME --share NAME --name PERSON [--email ADDRESS]
   node-relay relink-visitor --id ID     replace a link, for example for a new phone
   node-relay remove-visitor --id ID
+
+  node-relay watch --configmap NAME     in a pod of its own: keep the summary for
+                                        --network-file in this ConfigMap
 
 serve posts requests and ending approvals to the Slack-compatible webhook in the
 environment variable NODE_RELAY_NOTIFY_URL, if it is set.
@@ -63,10 +69,24 @@ func run(args []string) error {
 	action := args[0]
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	state := flags.String("state", "/var/lib/node-relay", "private directory for relay state")
+	if action == "watch" {
+		configMap := flags.String("configmap", "", "existing ConfigMap in this namespace to keep the summary in")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *configMap == "" {
+			return errors.New("watch needs --configmap")
+		}
+		watcher, err := edgenode.NewWatcher()
+		if err != nil {
+			return err
+		}
+		return watcher.Run(ctx, *configMap, slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	}
 	if action == "serve" {
 		return serve(ctx, flags, state, args[1:])
 	}
-	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}, "block-account": {"email"}, "unblock-account": {"email"}, "allow-public": {"node"}, "disallow-public": {"node"},
+	required := map[string][]string{"invite": {"node"}, "nodes": {}, "approve": {"node", "share", "target"}, "withdraw": {"node", "share"}, "revoke": {"node"}, "block-account": {"email"}, "unblock-account": {"email"}, "allow-public": {"node"}, "disallow-public": {"node"}, "allow-network": {"node"}, "disallow-network": {"node"},
 		"pause": {}, "resume": {}, "activity": {}, "signin": {"name"},
 		"invite-visitor": {"node", "share", "name"}, "relink-visitor": {"id"}, "remove-visitor": {"id"}}
 	needs, known := required[action]
@@ -128,14 +148,15 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	consoleURL := flags.String("console-url", "http://localhost:8445", "address operators open; https unless it is on this computer")
 	visitors := flags.String("visitors", "", "address for pages shared with named people, such as 127.0.0.1:8447; empty is off")
 	visitorsURL := flags.String("visitors-url", "http://*.localhost:8447", "address visitors open, with * for the page; https unless it is on this computer")
+	networkFile := flags.String("network-file", "", "summary kept by node-relay watch, shown to computers after allow-network; empty is off")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
 		Login:            edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
 		LoginBackup:      edgenode.LoginConfig{Issuer: *backupIssuer, ClientID: *backupClientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_BACKUP_SECRET")},
-		AccountComputers: *accountComputers,
-		NotifyURL:        os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
+		AccountComputers: *accountComputers, NetworkFile: *networkFile,
+		NotifyURL: os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})
 	if err != nil {

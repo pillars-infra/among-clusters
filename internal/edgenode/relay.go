@@ -30,6 +30,7 @@ const (
 type RelayConfig struct {
 	Directory   string
 	TrustDomain string
+	NetworkFile string      // the summary a Watcher keeps, for chosen computers; empty is off
 	Listen      string      // UDP address computers dial
 	Endpoints   []string    // public HOST:PORT values, and https:// addresses of the fallback
 	Fallback    string      // TCP address for computers whose network blocks UDP; empty is off
@@ -465,7 +466,8 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 	r.closeMismatchedLocked()
 	r.mu.Unlock()
 	r.recordShareChanges(current.node, previous, shares, reported)
-	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints, MayPublish: r.store.mayPublish(current.node)}
+	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints, MayPublish: r.store.mayPublish(current.node),
+		MayLook: r.config.NetworkFile != "" && r.store.mayLook(current.node)}
 	for name, target := range shares {
 		status := ShareStatus{Name: name, State: "pending"}
 		if grant, ok := r.store.grant(current.node, name); ok && grant.Target == target {
@@ -807,6 +809,7 @@ type NodeView struct {
 	EnrolledAt time.Time   `json:"enrolledAt"`
 	Account    string      `json:"account,omitempty"` // whose sign-in connected it
 	MayPublish bool        `json:"mayPublish,omitempty"`
+	MayLook    bool        `json:"mayLook,omitempty"`
 	Shares     []ShareView `json:"shares"`
 }
 
@@ -817,7 +820,7 @@ func (r *Relay) Nodes() []NodeView {
 	grants := r.store.activeGrants()
 	views := []NodeView{}
 	for _, name := range names {
-		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Account: records[name].Account, MayPublish: records[name].MayPublish, Shares: []ShareView{}}
+		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Account: records[name].Account, MayPublish: records[name].MayPublish, MayLook: records[name].MayLook, Shares: []ShareView{}}
 		offered, down := map[string]string{}, map[string]bool{}
 		if current := r.sessions[name]; current != nil {
 			view.Online, view.Platform, view.Version, offered, down = true, current.platform, current.version, current.shares, current.down
