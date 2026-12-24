@@ -70,6 +70,9 @@ in front ([in Kubernetes](#give-shared-pages-a-public-address)):
 In Kubernetes, `kubectl -n edge-node port-forward deploy/relay 8445 8447` reaches both
 without exposing anything.
 
+To try it with something harmless, run `node examples/share-demo/server.mjs` and share
+port 4321: a small page that shows live data from the computer.
+
 How links and pages behave:
 
 - A link works in the first browser that opens it. Its secret is after the `#`, so
