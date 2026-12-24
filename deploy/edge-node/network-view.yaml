@@ -9,6 +9,9 @@
 #   volumeMounts: - {name: network, mountPath: /network, readOnly: true}
 # and to its volumes:
 #   - {name: network, configMap: {name: network-view, optional: true}}
+#
+# Cilium does not match its own machines by address. There, add a CiliumNetworkPolicy
+# for the same pods with egress: [{toEntities: [kube-apiserver]}].
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: network-view, namespace: edge-node-pages}
