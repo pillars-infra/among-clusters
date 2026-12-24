@@ -4,6 +4,7 @@
 # SIGN_IDENTITY names a Developer ID certificate; without it the app is signed for this Mac only.
 # NOTARY_PROFILE names credentials saved with "xcrun notarytool store-credentials"; with it Apple
 # checks the app, and other Macs open a downloaded copy without a warning.
+# NOTARY_KEYCHAIN is the keychain file that holds them, if not the default one.
 set -euo pipefail
 version=$1; mkdir -p "$2"; folder=$(cd "$2" && pwd)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a version: $version"; exit 1; }
@@ -58,7 +59,7 @@ grep -q "Sign in\|用账户登录" "$work/check/said" || { echo "The menu does n
 if pgrep -f "$app/Contents/MacOS/among-node" >/dev/null; then echo "The program outlived the app"; exit 1; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   ditto -c -k --keepParent "$app" "$work/check.zip"
-  xcrun notarytool submit "$work/check.zip" --keychain-profile "$NOTARY_PROFILE" --wait | tee "$work/notary"
+  xcrun notarytool submit "$work/check.zip" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait | tee "$work/notary"
   grep -q "status: Accepted" "$work/notary" || { echo "Apple did not accept the app"; exit 1; }
   xcrun stapler staple "$app"
   spctl --assess --type execute --verbose "$app"
