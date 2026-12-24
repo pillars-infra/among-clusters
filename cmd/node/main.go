@@ -9,7 +9,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -26,8 +25,8 @@ const usage = `among-node connects this computer to a network, sharing only what
   among-node up                   stay connected until stopped (keep this running)
   among-node panel                open a page to join, share, see who is watching and stop
        --no-browser               print the page's one-time link instead of opening it
-       --app                      for a desktop app: answers "link" and "status" lines on
-                                  standard input and ends when standard input closes
+  among-node app                  for a desktop app: takes requests as lines of JSON on
+                                  standard input and ends when that closes
   among-node share NAME TARGET    offer a local service, for example: share web 3000
        --allow-lan                TARGET is another device on your local network
        --confirm-sensitive        TARGET is a remote-control service such as SSH
@@ -67,9 +66,8 @@ func run(args []string) error {
 		flags.BoolVar(allowLAN, "allow-lan", false, "the target is another device on the local network")
 		flags.BoolVar(confirmSensitive, "confirm-sensitive", false, "the owner explicitly wants to share a remote-control service")
 	}
-	noBrowser, app := new(bool), new(bool)
+	noBrowser := new(bool)
 	if command == "panel" {
-		flags.BoolVar(app, "app", false, "answer a desktop app on standard input and end with it")
 		flags.BoolVar(noBrowser, "no-browser", false, "print the link instead of opening a browser")
 	}
 	// Flags may come before, between or after the values.
@@ -107,18 +105,14 @@ func run(args []string) error {
 	case "up":
 		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		return node.Run(ctx)
+	case "app":
+		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		return edgenode.ServeApp(ctx, node, os.Stdin, os.Stdout)
 	case "panel":
 		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		panel, err := edgenode.NewPanel(ctx, node)
 		if err != nil {
 			return err
-		}
-		if *app {
-			go func() {
-				defer cancel() // the app has ended, however it ended
-				answerApp(os.Stdin, os.Stdout, panel.Link, node.View)
-			}()
-			return panel.Serve()
 		}
 		link := panel.Link()
 		if *noBrowser || openBrowser(link) != nil {
@@ -157,31 +151,6 @@ func run(args []string) error {
 		return err
 	}
 	return output(map[string]bool{"ok": true})
-}
-
-// answerApp writes one line of JSON for every line the desktop app sends, until
-// the app closes its end.
-func answerApp(in io.Reader, out io.Writer, link func() string, view func() (edgenode.LocalView, error)) {
-	answers := json.NewEncoder(out)
-	for lines := bufio.NewScanner(in); lines.Scan(); {
-		var answer any
-		switch lines.Text() {
-		case "link":
-			answer = map[string]string{"link": link()}
-		case "status":
-			state, err := view()
-			if err != nil {
-				answer = map[string]string{"error": err.Error()}
-				break
-			}
-			answer = map[string]any{"status": state}
-		default:
-			answer = map[string]string{"error": "unknown request"}
-		}
-		if answers.Encode(answer) != nil {
-			return
-		}
-	}
 }
 
 func openBrowser(link string) error {

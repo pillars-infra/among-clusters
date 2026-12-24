@@ -98,19 +98,24 @@ Limits of this first version:
 
 ## The Mac app
 
-`Pillars.app` is the owner's panel without a Terminal: a window, and a menu bar item
-that shows whether anyone is viewing. Closing the window keeps sharing. Quitting stops
-it, and so does a crash, because the bundled `among-node panel --app` ends when the app
-does. The app and the command use the same identity and shares.
+`Pillars.app` runs in the background and shows only in the menu bar: no window and no
+Dock icon. Its menu joins with an invitation code you copied, lists the services
+running on this Mac so you can share one, shows who is viewing, and stops, disconnects
+or leaves. The icon becomes an eye while someone is viewing.
+
+Quitting stops sharing, and so does a crash, because the bundled `among-node app` ends
+when the app does. The app opens no port. It uses the same identity and shares as the
+command. Names are made from the program and port, such as `node-3000`; to pick another
+name or share a device on your network, use the command.
 
 Build it on a Mac with Go and Apple's command line tools. macOS 13 or later, Apple
 silicon and Intel:
 
 ```sh
-scripts/mac-app.sh 0.1.0 dist      # Pillars.app, a zip and a picture of the page
+scripts/mac-app.sh 0.1.0 dist      # Pillars.app and a zip
 ```
 
-The script opens the finished app once with an empty private folder to check it. Without
+The script opens the finished app once with an empty private folder and prints its menu. Without
 `SIGN_IDENTITY` the app is signed for local use only, and another Mac refuses to open a
 downloaded copy until it is signed with a Developer ID and notarized.
 

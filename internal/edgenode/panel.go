@@ -46,10 +46,22 @@ func (p *Panel) Link() string {
 	return p.origin + "/#" + secret
 }
 
-func (p *Panel) Serve() error {
+// resume connects a computer that joined earlier, unless its owner stopped it.
+func (p *Panel) resume() {
 	if _, err := p.node.membership(); err == nil && !p.node.stopped() {
 		p.connect(false)
 	}
+}
+
+// goodbye waits a moment for the connection to end after the program was asked to.
+func (p *Panel) goodbye() {
+	for deadline := time.Now().Add(3 * time.Second); p.connected() && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (p *Panel) Serve() error {
+	p.resume()
 	server := pageServer(p.handler())
 	defer server.Close()
 	stop := context.AfterFunc(p.life, func() { server.Close() })
@@ -57,9 +69,7 @@ func (p *Panel) Serve() error {
 	if err := server.Serve(p.listen); p.life.Err() == nil {
 		return err
 	}
-	for deadline := time.Now().Add(3 * time.Second); p.connected() && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond) // let the connection say goodbye
-	}
+	p.goodbye()
 	return nil
 }
 
@@ -108,48 +118,55 @@ func (p *Panel) stop() error {
 	return p.node.Stop()
 }
 
+// PanelInput is what the owner entered for one action.
+type PanelInput struct {
+	Code             string `json:"code"`
+	Name             string `json:"name"`
+	Target           string `json:"target"`
+	AllowLAN         bool   `json:"allowLan"`
+	ConfirmSensitive bool   `json:"confirmSensitive"`
+}
+
+func (p *Panel) state() (PanelState, error) {
+	view, err := p.node.View()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return PanelState{LocalView: view, Failure: p.failure}, err
+}
+
+var panelActions = map[string]func(*Panel, context.Context, PanelInput) error{
+	"join": func(p *Panel, ctx context.Context, in PanelInput) error {
+		if _, err := p.node.Join(ctx, in.Code); err != nil {
+			return err
+		}
+		p.connect(true)
+		return nil
+	},
+	"share": func(p *Panel, _ context.Context, in PanelInput) error {
+		_, err := p.node.Share(in.Name, in.Target, in.AllowLAN, in.ConfirmSensitive)
+		return err
+	},
+	"unshare": func(p *Panel, _ context.Context, in PanelInput) error { return p.node.Unshare(in.Name) },
+	"start":   func(p *Panel, _ context.Context, _ PanelInput) error { p.connect(false); return nil },
+	"stop":    func(p *Panel, _ context.Context, _ PanelInput) error { return p.stop() },
+	"leave":   func(p *Panel, _ context.Context, _ PanelInput) error { return p.node.Leave() },
+}
+
 func (p *Panel) handler() http.Handler {
-	type input struct {
-		Code             string `json:"code"`
-		Name             string `json:"name"`
-		Target           string `json:"target"`
-		AllowLAN         bool   `json:"allowLan"`
-		ConfirmSensitive bool   `json:"confirmSensitive"`
+	handlers := map[string]func(string, *http.Request, http.ResponseWriter) (any, error){
+		"state": func(string, *http.Request, http.ResponseWriter) (any, error) { return p.state() },
 	}
-	state := func() (any, error) {
-		view, err := p.node.View()
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return PanelState{LocalView: view, Failure: p.failure}, err
-	}
-	do := func(action func(context.Context, input) error) func(string, *http.Request, http.ResponseWriter) (any, error) {
-		return func(_ string, request *http.Request, w http.ResponseWriter) (any, error) {
-			var in input
+	for name, action := range panelActions {
+		handlers[name] = func(_ string, request *http.Request, w http.ResponseWriter) (any, error) {
+			var in PanelInput
 			if !readBody(w, request, &in) {
 				return nil, errors.New("bad request")
 			}
-			if err := action(request.Context(), in); err != nil {
+			if err := action(p, request.Context(), in); err != nil {
 				return nil, err
 			}
-			return state()
+			return p.state()
 		}
 	}
-	return signedPages(p.origin, p.auth, "panel.html", []string{"app.css", "common.js", "panel.js"}, map[string]func(string, *http.Request, http.ResponseWriter) (any, error){
-		"state": func(string, *http.Request, http.ResponseWriter) (any, error) { return state() },
-		"join": do(func(ctx context.Context, in input) error {
-			if _, err := p.node.Join(ctx, in.Code); err != nil {
-				return err
-			}
-			p.connect(true)
-			return nil
-		}),
-		"share": do(func(_ context.Context, in input) error {
-			_, err := p.node.Share(in.Name, in.Target, in.AllowLAN, in.ConfirmSensitive)
-			return err
-		}),
-		"unshare": do(func(_ context.Context, in input) error { return p.node.Unshare(in.Name) }),
-		"start":   do(func(context.Context, input) error { p.connect(false); return nil }),
-		"stop":    do(func(context.Context, input) error { return p.stop() }),
-		"leave":   do(func(context.Context, input) error { return p.node.Leave() }),
-	})
+	return signedPages(p.origin, p.auth, "panel.html", []string{"app.css", "common.js", "panel.js"}, handlers)
 }

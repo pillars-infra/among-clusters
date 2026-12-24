@@ -1,47 +1,60 @@
-// Pillars for Mac: a window and a menu bar item around `among-node panel --app`.
-// It has no network code of its own. Everything it shows comes from that program,
-// which ends when this app does.
+// Pillars for Mac: a menu bar item around `among-node app`. It has no window, no
+// Dock icon and no network code of its own. Everything it shows comes from that
+// program, which ends when this app does.
 import AppKit
 import ServiceManagement
-import WebKit
 
 let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
 
-/// The bundled among-node. Each request is one line, and so is each answer.
+struct Answer: Decodable {
+    struct State: Decodable {
+        struct Share: Decodable { let name, target: String }
+        struct Person: Decodable { let name: String; let watching: Bool }
+        struct ShareStatus: Decodable { let name, state: String; let expiresAt: String?; let access: String?; let people: [Person]? }
+        struct Status: Decodable { let state: String; let shares: [ShareStatus]? }
+        let joined: Bool, node: String?, shares: [Share], status: Status, down: [String]?, failure: String?
+    }
+    struct Service: Decodable { let port: Int, program: String, sensitive: String? }
+    var state: State?, services: [Service]?, error: String?
+}
+
+/// The bundled among-node. Each request is one line of JSON, and so is each answer.
 final class Program {
     private let process = Process(), input = Pipe(), output = Pipe()
-    private var buffer = Data(), waiting: [([String: Any]) -> Void] = []
+    private var buffer = Data(), waiting: [(Answer) -> Void] = []
     var ended: (() -> Void)?
 
     func start() throws {
         process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "among-node")
-        process.arguments = ["panel", "--app"]
+        process.arguments = ["app"]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil }
-            DispatchQueue.main.async { self?.receive(data) }
+            RunLoop.main.perform(inModes: [.common]) { self?.receive(data) } // also while the menu is open
         }
         process.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.ended?() } }
         try process.run()
     }
 
-    func ask(_ request: String, _ answer: @escaping ([String: Any]) -> Void) {
-        guard process.isRunning else { return }
+    func ask(_ request: [String: Any], _ answer: @escaping (Answer) -> Void) {
+        guard process.isRunning, var line = try? JSONSerialization.data(withJSONObject: request) else { return }
+        line.append(10)
         waiting.append(answer)
-        try? input.fileHandleForWriting.write(contentsOf: Data((request + "\n").utf8))
+        try? input.fileHandleForWriting.write(contentsOf: line)
     }
+
+    var busy: Bool { !waiting.isEmpty }
 
     private func receive(_ data: Data) {
         buffer.append(data)
         while let end = buffer.firstIndex(of: 10) {
-            let line = buffer[buffer.startIndex..<end]
-            let value = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+            let value = try? JSONDecoder().decode(Answer.self, from: buffer[buffer.startIndex..<end])
             buffer.removeSubrange(buffer.startIndex...end)
-            if !waiting.isEmpty { waiting.removeFirst()(value ?? [:]) }
+            if !waiting.isEmpty { waiting.removeFirst()(value ?? Answer(error: "unreadable answer")) }
         }
     }
 
@@ -56,185 +69,257 @@ final class Program {
     }
 }
 
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, WKNavigationDelegate {
-    private var program = Program(), signedIn = Date.distantPast, timer: Timer?
-    private var item: NSStatusItem!, window: NSWindow!, page: WKWebView!
-    private let state = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let login = NSMenuItem(title: t("登录时打开", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
-    private let checkFolder = ProcessInfo.processInfo.environment["PILLARS_CHECK"]
+/// A menu item that runs a closure.
+final class Item: NSMenuItem {
+    private var run: (() -> Void)?
+    convenience init(_ title: String, key: String = "", _ run: (() -> Void)? = nil) {
+        self.init(title: title, action: run == nil ? nil : #selector(act), keyEquivalent: key)
+        self.run = run
+        target = self
+        isEnabled = run != nil
+    }
+    convenience init(_ title: String, items: [NSMenuItem]) {
+        self.init(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        items.forEach(menu.addItem)
+        submenu = menu
+    }
+    @objc private func act() { run?() }
+}
+
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var program = Program(), timer: Timer?, item: NSStatusItem!
+    private let menu = NSMenu()
+    private var state: Answer.State?, services: [Answer.Service] = [], working: String?, problem: String?, stopped = false
+    private let checking = ProcessInfo.processInfo.environment["PILLARS_CHECK"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN) // a program that has ended is reported by `ended`
-        makeMenus()
-        makeWindow()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.menu = menu
         launch()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
-        if let checkFolder { check(checkFolder) }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private func launch() {
+        stopped = false
         program = Program()
         program.ended = { [weak self] in self?.programEnded() }
         do { try program.start() } catch { return programEnded() }
-        showWindow()
-        refresh()
+        draw()
+        refresh { [weak self] in
+            guard let self else { return }
+            if self.checking { return self.check() }
+            // Nothing else tells a new owner where the app is.
+            if self.state?.joined == false { self.item.button?.performClick(nil) }
+        }
     }
 
     private func programEnded() {
-        show(symbol: "exclamationmark.triangle", text: t("已停止，没有分享任何东西", "Stopped. Nothing is shared"))
-        if checkFolder != nil { print("the program ended"); exit(1) }
-        let alert = NSAlert()
-        alert.messageText = t("分享程序意外停止了", "The sharing program stopped unexpectedly")
-        alert.informativeText = t("现在没有分享任何东西。", "Nothing is shared now.")
-        alert.addButton(withTitle: t("重新启动", "Start again"))
-        alert.addButton(withTitle: t("退出", "Quit"))
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { signedIn = .distantPast; launch() } else { NSApp.terminate(nil) }
+        if checking { print("the program ended"); exit(1) }
+        (stopped, state, working) = (true, nil, nil)
+        draw()
     }
 
-    // MARK: Window
-
-    private func makeWindow() {
-        let settings = WKWebViewConfiguration()
-        settings.websiteDataStore = .nonPersistent()
-        page = WKWebView(frame: .zero, configuration: settings)
-        page.navigationDelegate = self
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Pillars"
-        window.contentView = page
-        window.contentMinSize = NSSize(width: 420, height: 420)
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-        if checkFolder == nil { window.setFrameAutosaveName("panel") }
-    }
-
-    @objc private func showWindow() {
-        // A sign-in lasts 12 hours. Renewing it only when needed keeps half-typed text.
-        if Date().timeIntervalSince(signedIn) > 11 * 3600 {
-            program.ask("link") { [weak self] answer in
-                guard let self, let link = answer["link"] as? String, let url = URL(string: link) else { return }
-                self.signedIn = Date()
-                // The secret is after "#", and a change there alone would not load the page again.
-                var address = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-                address.query = "at=\(Int(Date().timeIntervalSince1970))"
-                self.page.load(URLRequest(url: address.url!))
-            }
-        }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) {
-        if signedIn != .distantPast && Date().timeIntervalSince(signedIn) > 11 * 3600 { showWindow() }
-    }
-
-    /// The window only ever shows this computer's own page.
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let url = action.request.url
-        if url?.host == "localhost" || url?.scheme == "about" { return decisionHandler(.allow) }
-        decisionHandler(.cancel)
-        if let url, action.navigationType == .linkActivated, url.scheme == "https" { NSWorkspace.shared.open(url) }
-    }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { item.button?.performClick(nil); return false }
     func applicationWillTerminate(_ notification: Notification) { program.stop() }
 
-    // MARK: Menus
+    // MARK: Asking the program
 
-    private func makeMenus() {
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.addItem(state)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: t("打开 Pillars", "Open Pillars"), action: #selector(showWindow), keyEquivalent: "").target = self
-        login.target = self
-        menu.addItem(login)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: t("停止分享并退出", "Stop sharing and quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.menu = menu
-        show(symbol: "link", text: t("正在启动…", "Starting…"))
-
-        // Copy and paste reach the page only through an Edit menu.
-        let bar = NSMenu(), app = NSMenu(), edit = NSMenu(title: t("编辑", "Edit")), windows = NSMenu(title: t("窗口", "Window"))
-        app.addItem(withTitle: t("停止分享并退出", "Stop sharing and quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        edit.addItem(withTitle: t("撤销", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: t("剪切", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: t("拷贝", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: t("粘贴", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: t("全选", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        windows.addItem(withTitle: t("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        for menu in [app, edit, windows] {
-            let entry = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
-            entry.submenu = menu
-            bar.addItem(entry)
+    private func refresh(_ done: (() -> Void)? = nil) {
+        guard done != nil || !program.busy else { return }
+        program.ask(["do": "services"]) { [weak self] answer in
+            guard let self else { return }
+            if let state = answer.state { self.state = state }
+            self.services = answer.services ?? []
+            self.draw()
+            done?()
         }
-        NSApp.mainMenu = bar
     }
 
-    func menuWillOpen(_ menu: NSMenu) { login.state = SMAppService.mainApp.status == .enabled ? .on : .off; refresh() }
-
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
-        } catch { NSAlert(error: error).runModal() }
+    private func act(_ request: [String: Any], _ title: String) {
+        (working, problem) = (title, nil)
+        draw()
+        program.ask(request) { [weak self] answer in
+            guard let self else { return }
+            if let state = answer.state { self.state = state }
+            (self.working, self.problem) = (nil, answer.error.map(self.explain))
+            self.draw()
+            if self.problem != nil { self.item.button?.performClick(nil) } // show why it did not work
+        }
     }
 
-    private func show(symbol: String, text: String) {
-        state.title = text
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
+    private func explain(_ error: String) -> String {
+        let known: [(String, String, String)] = [
+            ("invitation is invalid, expired", "邀请码无效、已过期或已被使用，请要一个新的", "The invitation is invalid, expired or already used. Ask for a new one"),
+            ("not an invitation code", "刚复制的内容不是邀请码", "What you copied is not an invitation code"),
+            ("incomplete or damaged", "邀请码不完整，请重新复制整段", "The invitation code is incomplete. Copy all of it"),
+            ("missing required", "邀请码不完整，请重新复制整段", "The invitation code is incomplete. Copy all of it"),
+            ("cannot reach the network", "连不上网络，请检查网络后重试", "Cannot reach the network. Check your connection"),
+            ("--allow-lan", "这是另一台设备的地址，菜单里只能分享本机服务", "That is another device. The menu shares this Mac only"),
+            ("target", "刚复制的内容不是端口或本机地址", "What you copied is not a port or an address on this Mac"),
+        ]
+        guard let match = known.first(where: { error.contains($0.0) }) else { return error }
+        return t(match.1, match.2)
+    }
+
+    // MARK: Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) { draw() }
+
+    private func draw() {
+        let (symbol, title) = summary()
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = "Pillars: " + text
+        item.button?.toolTip = "Pillars: " + title
+        menu.removeAllItems()
+        contents(title).forEach(menu.addItem)
     }
 
-    private func refresh() {
-        program.ask("status") { [weak self] answer in
-            guard let view = answer["status"] as? [String: Any] else { return }
-            let status = view["status"] as? [String: Any] ?? [:], shares = view["shares"] as? [Any] ?? []
-            let watching = (status["shares"] as? [[String: Any]] ?? []).flatMap { $0["people"] as? [[String: Any]] ?? [] }
-                .filter { $0["watching"] as? Bool == true }.count
-            switch (view["joined"] as? Bool ?? false, status["state"] as? String) {
-            case (false, _): self?.show(symbol: "link", text: t("还没有接入网络", "Not joined yet"))
-            case (_, "connected") where watching > 0:
-                self?.show(symbol: "eye.fill", text: t("\(watching) 人正在看", "\(watching) viewing now"))
-            case (_, "connected") where shares.isEmpty:
-                self?.show(symbol: "link", text: t("已连接，没有分享任何东西", "Connected. Nothing is shared"))
-            case (_, "connected"):
-                self?.show(symbol: "link.circle.fill", text: t("已连接，\(shares.count) 个分享", "Connected. Shares: \(shares.count)"))
-            case (_, "connecting"): self?.show(symbol: "ellipsis.circle", text: t("正在连接…", "Connecting…"))
-            case (_, "removed"): self?.show(symbol: "exclamationmark.triangle", text: t("管理员移除了这台电脑", "Removed by the operator"))
-            default: self?.show(symbol: "pause.circle", text: t("已断开，没有分享任何东西", "Disconnected. Nothing is shared"))
-            }
+    private var people: [Answer.State.Person] { (state?.status.shares ?? []).flatMap { $0.people ?? [] } }
+
+    private func summary() -> (String, String) {
+        if stopped { return ("exclamationmark.triangle", t("分享程序停止了，没有分享任何东西", "The sharing program stopped. Nothing is shared")) }
+        guard let state else { return ("ellipsis.circle", t("正在启动…", "Starting…")) }
+        if !state.joined { return ("link", t("还没有接入网络", "Not joined yet")) }
+        let watching = people.filter(\.watching).count
+        switch state.status.state {
+        case "connected":
+            if watching > 0 { return ("eye.fill", t("\(watching) 人正在看", "\(watching) viewing now")) }
+            if state.shares.isEmpty { return ("link", t("已连接，没有分享任何东西", "Connected. Nothing is shared")) }
+            return ("link.circle.fill", t("已连接，现在没有人在看", "Connected. Nobody is viewing"))
+        case "connecting": return ("ellipsis.circle", t("正在连接…", "Connecting…"))
+        case "removed": return ("exclamationmark.triangle", t("管理员移除了这台电脑", "The operator removed this computer"))
+        default: return ("pause.circle", t("已断开，没有分享任何东西", "Disconnected. Nothing is shared"))
         }
+    }
+
+    private func contents(_ title: String) -> [NSMenuItem] {
+        var items: [NSMenuItem] = [Item(title)]
+        if let working { items.append(Item(working)) }
+        if let text = problem ?? state?.failure { items.append(Item("⚠︎ " + text)) }
+        items.append(.separator())
+        if stopped {
+            items.append(Item(t("重新启动", "Start again")) { [weak self] in self?.launch() })
+        } else if let state, working == nil {
+            items += state.joined ? joined(state) : [
+                Item(t("用刚复制的邀请码接入", "Join with the copied invitation code")) { [weak self] in
+                    self?.act(["do": "join", "code": self?.copied() ?? ""], t("正在接入…", "Joining…"))
+                },
+                Item(t("接入后，要你自己选出服务才会分享", "Nothing is shared until you pick a service")),
+            ]
+        }
+        items.append(.separator())
+        let login = Item(t("登录时打开", "Open at login")) { [weak self] in self?.toggleLogin() }
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        items.append(login)
+        items.append(Item(t("停止分享并退出", "Stop sharing and quit"), key: "q") { NSApp.terminate(nil) })
+        return items
+    }
+
+    private func joined(_ state: Answer.State) -> [NSMenuItem] {
+        if state.status.state == "removed" {
+            return [Item(t("清除旧身份，以便重新接入", "Clear the old identity to join again")) { [weak self] in self?.act(["do": "leave"], t("正在清除…", "Clearing…")) }]
+        }
+        var items: [NSMenuItem] = []
+        if let node = state.node { items.append(Item(t("这台电脑：", "This computer: ") + node)) }
+        items += state.shares.map { share($0, state) }
+        items.append(Item(t("分享一个服务", "Share a service"), items: choices(state)))
+        items.append(.separator())
+        if ["connected", "connecting"].contains(state.status.state) {
+            items.append(Item(t("全部断开", "Disconnect")) { [weak self] in self?.act(["do": "stop"], t("正在断开…", "Disconnecting…")) })
+        } else {
+            items.append(Item(t("连接", "Connect")) { [weak self] in self?.act(["do": "start"], t("正在连接…", "Connecting…")) })
+        }
+        items.append(Item(t("永久退出这个网络", "Leave this network for good"), items: [
+            Item(t("再次接入需要新的邀请码", "Returning needs a new invitation")),
+            Item(t("确认：删除这台电脑的身份和分享", "Confirm: delete this computer's identity and shares")) { [weak self] in
+                self?.act(["do": "leave"], t("正在退出网络…", "Leaving…"))
+            },
+        ]))
+        return items
+    }
+
+    private func share(_ share: Answer.State.Share, _ state: Answer.State) -> NSMenuItem {
+        let status = state.status.shares?.first { $0.name == share.name }
+        let approved = status?.state == "approved", people = status?.people ?? [], watching = people.filter(\.watching).count
+        let summary = state.down?.contains(share.name) == true ? t("服务没有运行", "not running") :
+            !approved ? t("等管理员批准", "waiting for the operator") :
+            watching > 0 ? t("\(watching) 人正在看", "\(watching) viewing") : t("已批准", "approved")
+        var items: [NSMenuItem] = [Item(share.target)]
+        if approved && status?.access != "people" { items.append(Item(t("网络里的程序可以使用", "Programs in the network can use it"))) }
+        items += people.map { Item(($0.watching ? "● " : "○ ") + $0.name + ($0.watching ? t("，正在看", ", viewing") : "")) }
+        items.append(.separator())
+        items.append(Item(t("停止分享", "Stop sharing")) { [weak self] in self?.act(["do": "unshare", "name": share.name], t("正在停止…", "Stopping…")) })
+        return Item("\(share.name)：\(summary)", items: items)
+    }
+
+    private func choices(_ state: Answer.State) -> [NSMenuItem] {
+        let shared = Set(state.shares.map(\.target))
+        var items: [NSMenuItem] = services.filter { !shared.contains("127.0.0.1:\($0.port)") }.map { service in
+            let title = "\(service.program)  :\(service.port)"
+            let ask = { [weak self] (confirm: Bool) in
+                self?.act(["do": "share", "name": Self.name(service.program, service.port), "target": String(service.port), "confirmSensitive": confirm], t("正在请求分享…", "Asking to share…"))
+            }
+            guard let sensitive = service.sensitive else { return Item(title) { ask(false) } }
+            return Item(title, items: [Item(t("这是远程控制服务：", "This is remote control: ") + sensitive),
+                                       Item(t("确认：让别人控制这台电脑", "Confirm: let others control this computer")) { ask(true) }])
+        }
+        if items.isEmpty { items.append(Item(t("没有找到正在运行的服务", "No running service was found"))) }
+        items.append(.separator())
+        items.append(Item(t("用刚复制的端口或地址", "Use the copied port or address")) { [weak self] in
+            let target = self?.copied() ?? ""
+            self?.act(["do": "share", "name": Self.name("web", Int(target.split(separator: ":").last ?? "") ?? 0), "target": target], t("正在请求分享…", "Asking to share…"))
+        })
+        items.append(Item(t("管理员批准后，对方才能打开", "Others can open it only after the operator approves")))
+        return items
+    }
+
+    /// Share names allow lowercase letters, digits and hyphens.
+    static func name(_ program: String, _ port: Int) -> String {
+        let letters = program.lowercased().unicodeScalars.map { ("a"..."z").contains($0) || ("0"..."9").contains($0) ? Character($0) : "-" }
+        let word = String(letters).split(separator: "-").joined(separator: "-").prefix(30)
+        return "\(word.first?.isLetter == true ? String(word) : "web")-\(port)"
+    }
+
+    private func copied() -> String {
+        (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+            problem = nil
+        } catch { problem = error.localizedDescription }
+        draw()
     }
 
     // MARK: Check
 
-    /// With PILLARS_CHECK=FOLDER the app saves a picture of its page, says what it shows and ends.
-    private func check(_ folder: String, tries: Int = 60) {
-        page.evaluateJavaScript("document.querySelector('form textarea') ? document.querySelector('h1').textContent : ''") { [self] value, _ in
-            guard let title = value as? String, !title.isEmpty else {
-                if tries == 0 { print("the page did not open"); exit(1) }
-                return DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.check(folder, tries: tries - 1) }
-            }
-            page.takeSnapshot(with: nil) { [self] image, _ in
-                guard let tiff = image?.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
-                      (try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("panel.png"))) != nil else { print("no picture"); exit(1) }
-                print("page: \(title)")
-                print("menu: \(state.title)")
-                fflush(stdout)
-                NSApp.terminate(nil)
+    /// With PILLARS_CHECK set the app prints its menu and ends.
+    private func check() {
+        func show(_ menu: NSMenu, _ indent: String) {
+            for item in menu.items where !item.isSeparatorItem {
+                print(indent + (item.isEnabled ? "" : "- ") + item.title)
+                if let submenu = item.submenu { show(submenu, indent + "    ") }
             }
         }
+        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { print("a window is open"); exit(1) }
+        print("menu:")
+        show(menu, "  ")
+        fflush(stdout)
+        NSApp.terminate(nil)
     }
 }
 
 let application = NSApplication.shared
 let delegate = App()
 application.delegate = delegate
-application.setActivationPolicy(.regular)
+application.setActivationPolicy(.accessory)
 application.run()
