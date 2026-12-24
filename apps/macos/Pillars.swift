@@ -509,7 +509,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Check
 
     /// With PILLARS_CHECK set the app prints its menu and ends. If that names a folder,
-    /// it also saves the menu bar icons there, to look at them.
+    /// it also saves the menu bar icons there, to look at them, and prints the menu
+    /// for the sample.json in it, which has every part of a menu that is in use.
     private func check() {
         let folder = ProcessInfo.processInfo.environment["PILLARS_CHECK"] ?? ""
         if folder.hasPrefix("/") {
@@ -527,6 +528,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { print("a window is open"); exit(1) }
         print("menu:")
         show(menu, "  ")
+        if let data = FileManager.default.contents(atPath: folder + "/sample.json") {
+            guard let sample = try? JSONDecoder().decode(Answer.self, from: data), let cluster = sample.cluster else { print("the sample is unreadable"); exit(1) }
+            (state, services, clusters, seen) = (sample.state, sample.services ?? [], sample.clusters ?? [], [cluster.context: cluster])
+            draw()
+            print("sample menu:")
+            show(menu, "  ")
+        }
         fflush(stdout)
         NSApp.terminate(nil)
     }
