@@ -5,13 +5,19 @@
 # NOTARY_PROFILE names credentials saved with "xcrun notarytool store-credentials"; with it Apple
 # checks the app, and other Macs open a downloaded copy without a warning.
 # NOTARY_KEYCHAIN is the keychain file that holds them, if not the default one.
+# STORE=1 builds for the Mac App Store: in the App Sandbox, without the zip. INSTALLER_IDENTITY and
+# STORE_PROFILE (a provisioning profile) then make the package to upload. BUILD numbers each upload
+# of the same version.
 set -euo pipefail
+[ -z "${STORE:-}" ] || export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 version=$1; mkdir -p "$2"; folder=$(cd "$2" && pwd)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a version: $version"; exit 1; }
 cd "$(dirname "$0")/.."
 app="$folder/Pillars.app"
 [ ! -e "$app" ] || { echo "$app already exists"; exit 1; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# macOS ties a sandbox container to its first signer, so a trial gets a name of its own.
+id=org.amocls.pillars; [ -z "${STORE:-}" ] || [ -n "${STORE_PROFILE:-}" ] || id=$id.trial
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp apps/macos/Pillars.icns "$app/Contents/Resources/"
 flags="-s -w -X github.com/re8ch/among-clusters/internal/edgenode.Version=$version"
@@ -27,24 +33,53 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>org.amocls.pillars</string>
+<key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundleName</key><string>Pillars</string>
 <key>CFBundleExecutable</key><string>Pillars</string>
 <key>CFBundleIconFile</key><string>Pillars</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
-<key>CFBundleVersion</key><string>${version%%-*}</string>
+<key>CFBundleVersion</key><string>${BUILD:-${version%%-*}}</string>
 <key>PillarsVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>
+<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 stamp=--timestamp=none; [ -z "${SIGN_IDENTITY:-}" ] || stamp=--timestamp
-codesign --force --options runtime $stamp --sign "${SIGN_IDENTITY:--}" "$app/Contents/MacOS/among-node"
-codesign --force --options runtime $stamp --sign "${SIGN_IDENTITY:--}" "$app"
+tool=(-i $id.among-node) whole=()
+if [ -n "${STORE:-}" ]; then
+  tool+=(--entitlements apps/macos/store-tool.entitlements)
+  cp apps/macos/store-app.entitlements "$work/app.entitlements"; whole=(--entitlements "$work/app.entitlements")
+  if [ -n "${STORE_PROFILE:-}" ]; then
+    cp "$STORE_PROFILE" "$app/Contents/embedded.provisionprofile"
+    team=$(security cms -D -i "$STORE_PROFILE" | plutil -extract TeamIdentifier.0 raw -)
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $team.$id" -c "Add :com.apple.developer.team-identifier string $team" "$work/app.entitlements"
+  fi
+fi
+codesign --force --options runtime $stamp "${tool[@]}" --sign "${SIGN_IDENTITY:--}" "$app/Contents/MacOS/among-node"
+codesign --force --options runtime $stamp ${whole[@]+"${whole[@]}"} --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
+
+if [ -n "${STORE:-}" ]; then
+  # A trial's files are in its own container, so this never sees another copy's identity.
+  if [ -z "${STORE_PROFILE:-}" ]; then
+    PILLARS_CHECK=1 "$app/Contents/MacOS/Pillars" >"$work/said" &
+    check=$!
+    for _ in $(seq 60); do kill -0 $check 2>/dev/null || break; sleep 0.5; done
+    kill $check 2>/dev/null && { echo "The app did not finish its check"; exit 1; }
+    wait $check || { cat "$work/said"; exit 1; }
+    cat "$work/said"
+    grep -q "^sandbox: yes" "$work/said" || { echo "The app is not in the sandbox"; exit 1; }
+  fi
+  if [ -n "${INSTALLER_IDENTITY:-}" ]; then
+    productbuild --component "$app" /Applications --sign "$INSTALLER_IDENTITY" "$folder/Pillars-$version.pkg"
+    shasum -a 256 "$folder/Pillars-$version.pkg"
+  fi
+  exit
+fi
 
 # A private folder, so the check never sees this Mac's own identity or shares.
 mkdir "$work/check"

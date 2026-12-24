@@ -22,7 +22,16 @@ import (
 // app closes its end, however the app ended, so nothing stays shared unseen.
 func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
-	p := &Panel{node: node, life: ctx, open: OpenBrowser}
+	// The app opens the browser, because a sandboxed program may not start others.
+	pages := make(chan string, 1)
+	p := &Panel{node: node, life: ctx, open: func(page string) error {
+		select {
+		case <-pages: // from a sign-in that was started again
+		default:
+		}
+		pages <- page
+		return nil
+	}}
 	defer p.goodbye()
 	defer cancel()
 	p.resume()
@@ -36,6 +45,7 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 			State    *PanelState  `json:"state,omitempty"`
 			Services []Service    `json:"services,omitempty"`
 			Link     string       `json:"link,omitempty"`
+			Page     string       `json:"page,omitempty"` // for the app to open in the browser
 			Network  *NetworkView `json:"network,omitempty"`
 			Error    string       `json:"error,omitempty"`
 		}
@@ -46,6 +56,12 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 			limited, done := context.WithTimeout(ctx, time.Minute)
 			err = action(p, limited, request.PanelInput)
 			done()
+			if request.Do == "signin" && err == nil {
+				select {
+				case answer.Page = <-pages:
+				case <-time.After(5 * time.Second): // the state says what went wrong
+				}
+			}
 		} else if request.Do == "services" {
 			answer.Services = LocalServices(ctx)
 		} else if request.Do == "link" {
@@ -113,10 +129,14 @@ func riskOf(program string, port string) string {
 }
 
 // LocalServices lists what the owner could share, so that nobody has to know a
-// port number. It is empty where lsof is missing.
+// port number. It is empty where lsof is missing. An app from the Mac App Store
+// may not see other programs, so there it asks the usual ports for a web page.
 func LocalServices(ctx context.Context) []Service {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if os.Getenv("APP_SANDBOX_CONTAINER_ID") != "" { // set by macOS
+		return webPages(ctx, usualPorts())
+	}
 	list, _ := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output() // also fails when some processes are hidden
 	return parseServices(list, os.Getpid(), func(pid string) string {
 		path, _ := exec.CommandContext(ctx, "ps", "-o", "comm=", "-p", pid).Output()

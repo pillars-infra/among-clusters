@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,6 +22,7 @@ func TestDesktopAppJoinsSharesAndEndsWithoutAPort(t *testing.T) {
 	lines := bufio.NewReader(out)
 	ask := func(request map[string]any) (answer struct {
 		State PanelState
+		Page  string
 		Error string
 	}) {
 		t.Helper()
@@ -36,6 +38,12 @@ func TestDesktopAppJoinsSharesAndEndsWithoutAPort(t *testing.T) {
 		}
 		return answer
 	}
+	for range 2 { // also after the owner closed the browser
+		if answer := ask(map[string]any{"do": "signin"}); !strings.HasPrefix(answer.Page, "https://") || !answer.State.SigningIn {
+			t.Fatal("no page to sign in", answer)
+		}
+	}
+	ask(map[string]any{"do": "cancel"})
 	if answer := ask(map[string]any{"do": "join", "code": n.invite("alice")}); answer.Error != "" || !answer.State.Joined {
 		t.Fatal(answer)
 	}
