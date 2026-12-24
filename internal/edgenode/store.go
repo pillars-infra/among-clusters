@@ -27,7 +27,8 @@ type inviteRecord struct {
 type nodeRecord struct {
 	PublicKey  ed25519.PublicKey `json:"publicKey"`
 	EnrolledAt time.Time         `json:"enrolledAt"`
-	Account    string            `json:"account,omitempty"` // whose sign-in connected it; empty if an operator invited it
+	Account    string            `json:"account,omitempty"`    // whose sign-in connected it; empty if an operator invited it
+	MayPublish bool              `json:"mayPublish,omitempty"` // its owner may open pages to everyone
 }
 
 // Grant is the operator's time-limited approval of one exact share target.
@@ -40,6 +41,8 @@ type Grant struct {
 	RemindAt  time.Time `json:"remindAt,omitzero"`
 	Access    string    `json:"access,omitempty"` // empty means AccessNetwork, as in older state files
 	Host      string    `json:"host,omitempty"`   // first label of the web address, for AccessPeople
+	// PublicUntil also lets everyone else open the page until then, for AccessPeople.
+	PublicUntil time.Time `json:"publicUntil,omitzero"`
 }
 
 const (

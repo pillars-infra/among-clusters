@@ -11,8 +11,12 @@ struct Answer: Decodable {
     struct State: Decodable {
         struct Share: Decodable { let name, target: String }
         struct Person: Decodable { let name: String; let watching: Bool }
-        struct ShareStatus: Decodable { let name, state: String; let expiresAt: String?; let access: String?; let people: [Person]? }
-        struct Status: Decodable { let state: String; let shares: [ShareStatus]? }
+        struct Public: Decodable { let address, until: String; let watching: Bool }
+        struct ShareStatus: Decodable {
+            let name, state: String, expiresAt: String?, access: String?, people: [Person]?
+            let `public`: Public? // set while anyone can open it
+        }
+        struct Status: Decodable { let state: String; let shares: [ShareStatus]?; let mayPublish: Bool? }
         let joined: Bool, node: String?, account: String?, signingIn: Bool?, shares: [Share], status: Status, down: [String]?, failure: String?
     }
     struct Service: Decodable { let port: Int, program: String, sensitive: String?, app: Bool? }
@@ -215,7 +219,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let link = answer.link {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
-                self.note = t("链接已复制，发给一个人即可", "The link is copied. Send it to one person")
+                self.note = request["do"] as? String == "publish" ? t("公开地址已复制，任何人都能打开", "The public address is copied. Anyone can open it")
+                    : t("链接已复制，发给一个人即可", "The link is copied. Send it to one person")
             }
             self.draw()
             if self.problem != nil || self.note != nil { self.item.button?.performClick(nil) } // show how it went
@@ -233,6 +238,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("no more computers", "现在接入的电脑太多，请稍后再试", "Too many computers are connected. Try again later"),
             ("not verified", "这个账户的邮箱还没有验证，验证后再登录", "The email address of this account is not verified. Verify it, then sign in again"),
             ("sign-in", "登录没有完成，请再试一次", "The sign-in did not finish. Try again"),
+            ("may not open pages", "这台电脑还不能公开网页，请联系网络管理员", "This computer may not open pages to everyone. Ask the network operator"),
             ("people can have a link", "这个服务的链接已经发满，请先收回所有链接", "This service has as many links as it may have. Take them back first"),
             ("not a web page", "这不是网页，不能用链接打开", "This is not a web page, so a link cannot open it"),
             ("not shared, or", "还没有连上网络，请稍等几秒再试", "Not connected yet. Try again in a few seconds"),
@@ -265,6 +271,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let watching = people.filter(\.watching).count
         switch state.status.state {
         case "connected":
+            let open = (state.status.shares ?? []).compactMap(\.public)
+            if watching == 0 && !open.isEmpty {
+                return (open.contains(where: \.watching) ? .watching : .connected, t("已连接，有 \(open.count) 个网页对所有人公开", "Connected. Pages open to everyone: \(open.count)"))
+            }
             if watching > 0 { return (.watching, t("\(watching) 人正在看", "\(watching) viewing now")) }
             if state.shares.isEmpty { return (.connected, t("已连接，没有分享任何东西", "Connected. Nothing is shared")) }
             return (.connected, t("已连接，现在没有人在看", "Connected. Nobody is viewing"))
@@ -332,22 +342,57 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func share(_ share: Answer.State.Share, _ state: Answer.State) -> NSMenuItem {
         let status = state.status.shares?.first { $0.name == share.name }
         let approved = status?.state == "approved", people = status?.people ?? [], watching = people.filter(\.watching).count
+        let mine = state.account != nil || state.status.mayPublish == true // whoever may give out links
         let summary = state.down?.contains(share.name) == true ? t("服务没有运行", "not running") :
-            !approved && state.account != nil ? t("还没有人能打开", "nobody can open it yet") :
+            status?.public != nil ? t("任何人都能打开", "open to everyone") :
+            !approved && mine ? t("还没有人能打开", "nobody can open it yet") :
             !approved ? t("等管理员批准", "waiting for the operator") :
-            watching > 0 ? t("\(watching) 人正在看", "\(watching) viewing") : state.account != nil ? t("\(people.count) 条链接有效", people.count == 1 ? "1 link" : "\(people.count) links") : t("已批准", "approved")
+            watching > 0 ? t("\(watching) 人正在看", "\(watching) viewing") : mine ? t("\(people.count) 条链接有效", people.count == 1 ? "1 link" : "\(people.count) links") : t("已批准", "approved")
         var items: [NSMenuItem] = [Item(share.target)]
         if approved && status?.access != "people" { items.append(Item(t("网络里的程序可以使用", "Programs in the network can use it"))) }
         items += people.map { Item(($0.watching ? "● " : "○ ") + person($0.name) + ($0.watching ? t("，正在看", ", viewing") : "")) }
         items.append(.separator())
-        if state.account != nil {
+        if mine {
             items.append(Item(t("复制给一个人的链接", "Copy a link for one person")) { [weak self] in self?.act(["do": "link", "name": share.name], t("正在生成链接…", "Making a link…")) })
             items.append(Item(t("每人一条，只认第一个打开的浏览器，最长 7 天", "One each. It stays with the first browser, for up to 7 days")))
             if approved { items.append(Item(t("收回所有链接", "Take back all links")) { [weak self] in self?.act(["do": "unlink", "name": share.name], t("正在收回…", "Taking back…")) }) }
             items.append(.separator())
+            items += publicItems(share, status?.public, state)
         }
         items.append(Item(t("停止分享", "Stop sharing")) { [weak self] in self?.act(["do": "unshare", "name": share.name], t("正在停止…", "Stopping…")) })
         return Item("\(share.name)：\(summary)", items: items)
+    }
+
+    /// Opening a page to everyone, where the network's operator allows it.
+    private func publicItems(_ share: Answer.State.Share, _ open: Answer.State.Public?, _ state: Answer.State) -> [NSMenuItem] {
+        guard state.status.mayPublish == true else { return [] }
+        if let open {
+            return [
+                Item(t("任何人都能打开，到 ", "Anyone can open it until ") + Self.clock(open.until)),
+                Item(t("复制公开地址", "Copy the public address")) { [weak self] in
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(open.address, forType: .string)
+                    self?.note = t("公开地址已复制", "The public address is copied")
+                    self?.draw()
+                },
+                Item(t("停止公开，个人链接仍有效", "Close it to everyone. Personal links stay")) { [weak self] in self?.act(["do": "unpublish", "name": share.name], t("正在停止公开…", "Closing…")) },
+                .separator(),
+            ]
+        }
+        // A program that others could take over is never opened to everyone from here.
+        if services.contains(where: { share.target == "127.0.0.1:\($0.port)" && $0.sensitive != nil }) { return [] }
+        func choice(_ title: String, _ hours: Int) -> NSMenuItem {
+            Item(title) { [weak self] in self?.act(["do": "publish", "name": share.name, "hours": hours], t("正在公开…", "Opening to everyone…")) }
+        }
+        return [Item(t("公开给所有人", "Open to everyone"), items: [
+            Item(t("不用链接，任何人都能使用这个网页的全部功能", "Anyone can use everything on this page, without a link")),
+            choice(t("公开 1 小时", "For 1 hour"), 1), choice(t("公开 1 天", "For 1 day"), 24), choice(t("公开 7 天", "For 7 days"), 168),
+        ]), .separator()]
+    }
+
+    private static func clock(_ time: String) -> String {
+        guard let date = ISO8601DateFormatter().date(from: time) else { return time }
+        return DateFormatter.localizedString(from: date, dateStyle: .short, timeStyle: .short)
     }
 
     /// The network numbers the people an owner gives links to.
@@ -375,7 +420,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let target = self?.copied() ?? ""
             self?.act(["do": "share", "name": Self.name("web", Int(target.split(separator: ":").last ?? "") ?? 0), "target": target], t("正在请求分享…", "Asking to share…"))
         })
-        items.append(Item(state.account != nil ? t("选好后，再给每个人复制一条链接", "Then copy a link for each person") : t("管理员批准后，对方才能打开", "Others can open it only after the operator approves")))
+        items.append(Item(state.account != nil || state.status.mayPublish == true ? t("选好后，再给每个人复制一条链接", "Then copy a link for each person") : t("管理员批准后，对方才能打开", "Others can open it only after the operator approves")))
         return items
     }
 

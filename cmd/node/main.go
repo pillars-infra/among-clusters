@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/re8ch/among-clusters/internal/edgenode"
 )
@@ -34,6 +35,10 @@ const usage = `among-node connects this computer to a network, sharing only what
   among-node link NAME            connected by login: a personal link to a shared web
                                   page for one more person, valid for up to a week
   among-node unlink NAME          take back every link to it
+  among-node publish NAME         let anyone open a shared web page, if the network
+                                  operator allows this computer to
+       --for 24h                  how long, up to 7 days
+  among-node unpublish NAME       close it again; personal links stay
   among-node status               show connection, shares and approvals
   among-node stop                 disconnect; shares are kept for the next "up"
   among-node leave                disconnect and delete this computer's key and shares
@@ -63,7 +68,7 @@ func run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command, args := args[0], args[1:]
-	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1}[command]
+	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1, "publish": 1, "unpublish": 1}[command]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	allowLAN, confirmSensitive := new(bool), new(bool)
 	if command == "share" {
@@ -73,6 +78,10 @@ func run(args []string) error {
 	network := new(string)
 	if command == "login" {
 		flags.StringVar(network, "network", "", "sign-in address of the network, such as https://login.share.example.com")
+	}
+	publicFor := new(time.Duration)
+	if command == "publish" {
+		flags.DurationVar(publicFor, "for", 24*time.Hour, "how long anyone can open it")
 	}
 	noBrowser := new(bool)
 	if command == "panel" {
@@ -155,6 +164,14 @@ func run(args []string) error {
 			return err
 		}
 		return output(link)
+	case "publish":
+		public, err := node.Publish(ctx, values[0], *publicFor)
+		if err != nil {
+			return err
+		}
+		return output(public)
+	case "unpublish":
+		err = node.Unpublish(ctx, values[0])
 	case "unshare":
 		err = node.Unshare(values[0])
 	case "unlink":

@@ -43,6 +43,8 @@ type NodeStatus struct {
 	Endpoint  string        `json:"endpoint,omitempty"`
 	UpdatedAt time.Time     `json:"updatedAt"`
 	Shares    []ShareStatus `json:"shares,omitempty"`
+	// MayPublish: the operator lets this computer open pages to everyone.
+	MayPublish bool `json:"mayPublish,omitempty"`
 }
 
 type sharesFile struct {
@@ -519,7 +521,7 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 			}
 			n.learn(member, response.Endpoints)
 			previous, lastSync = current.Shares, time.Now()
-			n.writeStatus(NodeStatus{State: "connected", Endpoint: endpoint, Shares: response.Shares})
+			n.writeStatus(NodeStatus{State: "connected", Endpoint: endpoint, Shares: response.Shares, MayPublish: response.MayPublish})
 		}
 		select {
 		case <-ctx.Done():
