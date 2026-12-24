@@ -182,6 +182,22 @@ among-node unpublish web
   limited otherwise.
 - `allow-public` also lets the owner of an invited computer make personal links.
 
+## Look at your own clusters
+
+If `kubectl` works on this computer, `among-node clusters` names the clusters in your
+kubeconfig and `among-node cluster NAME` reads one. *My clusters* in the Mac app shows the
+same. It covers three products where they are installed:
+
+| Part | Product | Shows |
+| --- | --- | --- |
+| Network check | Advanced Fabric | Which nodes and services have fresh path evidence. The same objects are behind `fabricctl` |
+| Cluster trust | AmongClusters | Whom the cluster trusts, whether both owners confirmed it and whether the two are connected |
+| Public entrances | PublicEdge | Each entrance, and how many services answer there |
+
+Missing, old or unreadable evidence is shown as unknown, never as healthy. It only reads,
+with your own permissions, when you ask. Nothing about your clusters is sent to the network
+this computer joined. To change trust, use `amongctl`, which previews first.
+
 ## Sign-in with a company account
 
 Instead of a personal link, a visitor can be invited by email address. They open the
