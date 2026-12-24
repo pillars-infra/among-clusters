@@ -26,6 +26,8 @@ jobs:
         with: {go-version: "1.25.x", cache: true}
       - run: go test -count=3 ./internal/edgenode
       - run: go build ./cmd/node
+      - if: runner.os == 'Linux'
+        run: node --test deploy/firebase-login/bridge.test.js
       # No hosted macOS machines: check on Linux that the program and its tests compile for it.
       - if: runner.os == 'Linux'
         env: {GOOS: darwin, GOARCH: arm64, CGO_ENABLED: "0"}
