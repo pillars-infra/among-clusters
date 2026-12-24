@@ -69,6 +69,26 @@ type Service struct {
 	Port      int    `json:"port"`
 	Program   string `json:"program"`
 	Sensitive string `json:"sensitive,omitempty"` // what others could control
+	App       bool   `json:"app,omitempty"`       // an installed app's own port, seldom meant for others
+}
+
+// riskyPrograms names programs whose port number alone does not give them away.
+var riskyPrograms = []struct{ risk, names string }{
+	{"a proxy that lends out this computer's internet connection", "mihomo clash verge v2ray xray sing-box surge shadowsocks ss-local privoxy tor squid"},
+	{"remote control", "todesk teamviewer anydesk rustdesk sunlogin parsec"},
+}
+
+func riskOf(program string, port string) string {
+	for _, group := range riskyPrograms {
+		for name := range strings.FieldsSeq(group.names) {
+			// A short name must match a whole word, so that "tor" is not "storybook".
+			words := strings.FieldsFunc(strings.ToLower(program), func(r rune) bool { return r == ' ' || r == '.' || r == '_' })
+			if slices.ContainsFunc(words, func(word string) bool { return word == name || len(name) > 4 && strings.HasPrefix(word, name) }) {
+				return group.risk
+			}
+		}
+	}
+	return SensitiveService(net.JoinHostPort("127.0.0.1", port))
 }
 
 // LocalServices lists what the owner could share, so that nobody has to know a
@@ -86,13 +106,15 @@ func LocalServices(ctx context.Context) []Service {
 func parseServices(list []byte, self int, pathOf func(pid string) string) []Service {
 	var services []Service
 	var program string
-	skip := false
+	skip, app := false, false
 	for line := range bytes.Lines(list) {
 		kind, value := line[0], strings.TrimSpace(string(line[1:]))
 		switch kind {
 		case 'p':
 			path := pathOf(value)
 			program = filepath.Base(path)
+			// Docker's port belongs to a container that the owner started.
+			app = strings.Contains(path, "/Applications/") && !strings.Contains(path, "/Docker.app/")
 			// The system's own services, such as AirPlay, are not the owner's to share.
 			skip = value == strconv.Itoa(self) || slices.ContainsFunc([]string{"/System/", "/usr/libexec/", "/usr/sbin/", "/Library/Apple/"}, func(prefix string) bool { return strings.HasPrefix(path, prefix) })
 		case 'c':
@@ -107,7 +129,7 @@ func parseServices(list []byte, self int, pathOf func(pid string) string) []Serv
 				slices.ContainsFunc(services, func(s Service) bool { return s.Port == port }) {
 				continue
 			}
-			services = append(services, Service{port, program, SensitiveService(net.JoinHostPort("127.0.0.1", text))})
+			services = append(services, Service{port, program, riskOf(program, text), app})
 		}
 	}
 	slices.SortFunc(services, func(a, b Service) int { return a.Port - b.Port })

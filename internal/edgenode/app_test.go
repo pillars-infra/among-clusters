@@ -61,10 +61,11 @@ func TestDesktopAppJoinsSharesAndEndsWithoutAPort(t *testing.T) {
 }
 
 func TestServicesToShareLeaveOutTheSystemAndRandomPorts(t *testing.T) {
-	list := "p10\ncnode\nf20\nn*:3000\nf21\nn[::1]:3000\np11\ncControlCe\nf9\nn*:5000\np12\ncollama\nf3\nn127.0.0.1:11434\nf4\nn127.0.0.1:60123\np13\ncvnc\nn*:5900\np14\ncself\nn127.0.0.1:4000\np15\ncshort\nn192.168.1.5:80\n"
-	paths := map[string]string{"10": "/opt/homebrew/bin/node", "11": "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter", "12": "/Applications/Ollama.app/Contents/Resources/ollama", "13": "", "14": "/x/among-node"}
+	list := "p10\ncnode\nf20\nn*:3000\nf21\nn[::1]:3000\np11\ncControlCe\nf9\nn*:5000\np12\ncollama\nf3\nn127.0.0.1:11434\nf4\nn127.0.0.1:60123\np13\ncvnc\nn*:5900\np14\ncself\nn127.0.0.1:4000\np15\ncshort\nn192.168.1.5:80\np16\ncmihomo\nn127.0.0.1:7890\np17\ncstorybook\nn*:6006\np18\nccom.docke\nn*:8080\np19\ncToDesk\nn*:37600\n"
+	paths := map[string]string{"10": "/opt/homebrew/bin/node", "11": "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter", "12": "/Applications/Ollama.app/Contents/Resources/ollama", "13": "", "14": "/x/among-node", "18": "/Applications/Docker.app/Contents/MacOS/com.docker.backend", "19": "/Applications/ToDesk.app/Contents/MacOS/ToDesk"}
 	got := parseServices([]byte(list), 14, func(pid string) string { return paths[pid] })
-	want := []Service{{3000, "node", ""}, {5900, "vnc", SensitiveService("127.0.0.1:5900")}, {11434, "ollama", ""}}
+	want := []Service{{3000, "node", "", false}, {5900, "vnc", SensitiveService("127.0.0.1:5900"), false}, {6006, "storybook", "", false},
+		{7890, "mihomo", riskyPrograms[0].risk, false}, {8080, "com.docker.backend", "", false}, {11434, "ollama", "", true}, {37600, "ToDesk", riskyPrograms[1].risk, true}}
 	if !reflect.DeepEqual(got, want) || want[1].Sensitive == "" {
 		t.Fatalf("%+v", got)
 	}

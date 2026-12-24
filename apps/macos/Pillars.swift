@@ -15,7 +15,7 @@ struct Answer: Decodable {
         struct Status: Decodable { let state: String; let shares: [ShareStatus]? }
         let joined: Bool, node: String?, shares: [Share], status: Status, down: [String]?, failure: String?
     }
-    struct Service: Decodable { let port: Int, program: String, sensitive: String? }
+    struct Service: Decodable { let port: Int, program: String, sensitive: String?, app: Bool? }
     var state: State?, services: [Service]?, error: String?
 }
 
@@ -262,16 +262,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func choices(_ state: Answer.State) -> [NSMenuItem] {
         let shared = Set(state.shares.map(\.target))
-        var items: [NSMenuItem] = services.filter { !shared.contains("127.0.0.1:\($0.port)") }.map { service in
+        func choice(_ service: Answer.Service) -> NSMenuItem {
             let title = "\(service.program)  :\(service.port)"
             let ask = { [weak self] (confirm: Bool) in
                 self?.act(["do": "share", "name": Self.name(service.program, service.port), "target": String(service.port), "confirmSensitive": confirm], t("正在请求分享…", "Asking to share…"))
             }
             guard let sensitive = service.sensitive else { return Item(title) { ask(false) } }
-            return Item(title, items: [Item(t("这是远程控制服务：", "This is remote control: ") + sensitive),
-                                       Item(t("确认：让别人控制这台电脑", "Confirm: let others control this computer")) { ask(true) }])
+            return Item("⚠︎ " + title, items: [Item(t("别人可能借此控制这台电脑，或借用它上网", "Others could control this computer or use its connection")),
+                                               Item("(\(sensitive))"),
+                                               Item(t("我了解风险，仍要分享", "I understand the risk, share it")) { ask(true) }])
         }
+        let free = services.filter { !shared.contains("127.0.0.1:\($0.port)") }
+        var items = free.filter { $0.app != true }.map(choice)
         if items.isEmpty { items.append(Item(t("没有找到正在运行的服务", "No running service was found"))) }
+        let others = free.filter { $0.app == true }
+        if !others.isEmpty { items.append(Item(t("应用自己的端口", "Ports of installed apps"), items: others.map(choice))) }
         items.append(.separator())
         items.append(Item(t("用刚复制的端口或地址", "Use the copied port or address")) { [weak self] in
             let target = self?.copied() ?? ""
