@@ -247,6 +247,37 @@ programs, so [deploy/supabase-login](../deploy/supabase-login) has one: three st
 6. Start the relay with the issuer `https://PROJECT.supabase.co/auth/v1`, stop or block the
    first provider once, and sign in.
 
+### Firebase as a provider
+
+Firebase Authentication signs people in to its own apps only. It has no address where the
+relay could send them. [deploy/firebase-login](../deploy/firebase-login) adds one: a small
+Cloudflare Worker that is a standard OpenID Connect provider and signs people in with
+Firebase's email link. It works without a mail server of your own.
+
+1. In the Firebase console, under *Authentication*, turn on *Email/Password* and *Email link
+   (passwordless sign-in)*. Add the Worker's host name under *Settings*, *Authorized domains*.
+2. Fill in `wrangler.jsonc`: the Worker's address, the project ID and its web API key, the
+   return address above, and who may sign in. Choose a random client secret and keep it out of
+   that file:
+
+   ```sh
+   cd deploy/firebase-login
+   npx wrangler deploy
+   npx wrangler secret put CLIENT_SECRET
+   ```
+
+3. Start the relay with the Worker's address as issuer and the same secret, stop or block the
+   first provider once, and sign in.
+
+- Firebase sends 5 sign-in links a day for projects without a billing account. Fill in
+  `ALLOWED`, or strangers can use them up. It also limits whom this provider can vouch for.
+- People open the link in the browser that asked for it, within 15 minutes. The link leads
+  through a Google address, which some networks block.
+- The Worker makes its signing key on first use and keeps it in its Durable Object. Deleting
+  that object replaces the key.
+- Sign-in needs both Cloudflare and Firebase. If a page is reached through Cloudflare too, an
+  outage there stops both.
+
 ## Networks that block UDP
 
 Some offices and hotels let only web traffic out. With a fallback, computers there

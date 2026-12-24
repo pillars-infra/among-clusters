@@ -1,0 +1,16 @@
+{
+  // Fill in the capitals, then deploy with "npx wrangler deploy". See docs/edge-node.md.
+  "name": "firebase-login",
+  "main": "bridge.js",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    "ISSUER": "https://firebase-login.ACCOUNT.workers.dev", // this Worker's own address, no slash at the end
+    "FIREBASE_PROJECT": "PROJECT",
+    "FIREBASE_KEY": "WEB_API_KEY", // the web API key; Firebase does not treat it as a secret
+    "CLIENT_ID": "pillars",
+    "RETURN_TO": "https://login.share.example/.pillars/callback/backup",
+    "ALLOWED": "" // who may sign in here, such as "li.lei@example.com @example.org"; empty is everybody
+  },
+  "durable_objects": { "bindings": [{ "name": "BRIDGE", "class_name": "Bridge" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bridge"] }]
+}
