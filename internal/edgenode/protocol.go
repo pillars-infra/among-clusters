@@ -22,6 +22,7 @@ import (
 const (
 	enrollALPN  = "among-clusters-node-enroll/1"
 	sessionALPN = "among-clusters-node/1"
+	askALPN     = "among-clusters-node-ask/1"
 
 	maxMessage   = 64 << 10
 	maxShares    = 32

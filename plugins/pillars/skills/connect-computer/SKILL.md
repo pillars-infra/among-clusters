@@ -47,6 +47,8 @@ Call it by its full path if that folder is not on the PATH.
 
 1. Ask who sent the invitation code and whether the user expected it.
 2. Run `among-node join CODE`. A code works once and only for a limited time.
+   Without a code, `among-node login` (after version 0.1.0-alpha.2) opens the browser
+   for the user to sign in to the public network. Never type their password.
 3. Start `among-node up` as a background process and keep it running.
 4. Run `among-node status` until `status.state` is `connected`.
 
@@ -65,6 +67,9 @@ network such as a phone hotspot. Do not try to work around an employer's rules.
 2. Get the yes described in the rules, then run `among-node share web 3000`.
    `web` is a short name and `3000` is the port.
 3. Give the user the name and address to send to the operator, who must approve.
+   After `among-node login` there is no operator: run `among-node link web` for each
+   person the user names and give the user that link. `among-node unlink web` takes
+   them all back.
 4. `among-node status` shows `pending`, then `approved` with an end time.
 
 Changing the address of a share cancels its approval, so the operator must approve

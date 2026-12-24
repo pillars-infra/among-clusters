@@ -164,6 +164,9 @@ func remindLead(ttl time.Duration) time.Duration { return min(ttl/4, 24*time.Hou
 func (r *Relay) remind(active map[string]Grant) {
 	now := r.config.now()
 	for key, grant := range active {
+		if r.store.account(grant.Node) != "" {
+			continue // its owner decides
+		}
 		if grant.RemindAt.IsZero() || now.Before(grant.RemindAt) || r.reminded[key].Equal(grant.ExpiresAt) {
 			continue
 		}

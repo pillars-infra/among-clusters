@@ -19,16 +19,20 @@ type Panel struct {
 	listen net.Listener
 	life   context.Context
 
-	mu      sync.Mutex
-	running bool
-	again   bool // connect once more after the stop in progress
-	failure string
+	mu        sync.Mutex
+	running   bool
+	again     bool                // connect once more after the stop in progress
+	signing   context.CancelFunc  // ends the sign-in in progress; nil without one
+	signingID *context.CancelFunc // tells one sign-in from the next
+	open      func(string) error  // shows an address in the browser
+	failure   string
 }
 
 // PanelState adds what this process knows to the owner's view.
 type PanelState struct {
 	LocalView
-	Failure string `json:"failure,omitempty"`
+	Failure   string `json:"failure,omitempty"`
+	SigningIn bool   `json:"signingIn,omitempty"`
 }
 
 func NewPanel(ctx context.Context, node *Node) (*Panel, error) {
@@ -37,7 +41,7 @@ func NewPanel(ctx context.Context, node *Node) (*Panel, error) {
 		return nil, err
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	return &Panel{node: node, origin: "http://localhost:" + port, auth: newSignins("pillars_panel", time.Now), listen: listener, life: ctx}, nil
+	return &Panel{node: node, origin: "http://localhost:" + port, auth: newSignins("pillars_panel", time.Now), listen: listener, life: ctx, open: OpenBrowser}, nil
 }
 
 // Link opens the panel once, for the person who ran the command.
@@ -131,7 +135,44 @@ func (p *Panel) state() (PanelState, error) {
 	view, err := p.node.View()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return PanelState{LocalView: view, Failure: p.failure}, err
+	return PanelState{LocalView: view, Failure: p.failure, SigningIn: p.signing != nil}, err
+}
+
+// signIn waits for the browser in the background, so the owner can cancel it.
+func (p *Panel) signIn() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.signing != nil {
+		p.signing() // the owner closed the browser and starts again
+	}
+	ctx, cancel := context.WithCancel(p.life)
+	mine := &cancel
+	p.signing, p.signingID, p.failure = cancel, mine, ""
+	go func() {
+		defer cancel()
+		_, _, err := p.node.SignIn(ctx, "", p.open)
+		p.mu.Lock()
+		if p.signingID == mine {
+			p.signing, p.signingID = nil, nil
+			if err != nil && !errors.Is(err, ErrSignInCancelled) {
+				p.failure = err.Error()
+			}
+		}
+		p.mu.Unlock()
+		if err == nil {
+			p.connect(true)
+		}
+	}()
+	return nil
+}
+
+func (p *Panel) cancelSignIn() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.signing != nil {
+		p.signing()
+	}
+	return nil
 }
 
 var panelActions = map[string]func(*Panel, context.Context, PanelInput) error{
@@ -142,6 +183,9 @@ var panelActions = map[string]func(*Panel, context.Context, PanelInput) error{
 		p.connect(true)
 		return nil
 	},
+	"signin": func(p *Panel, _ context.Context, _ PanelInput) error { return p.signIn() },
+	"cancel": func(p *Panel, _ context.Context, _ PanelInput) error { return p.cancelSignIn() },
+	"unlink": func(p *Panel, ctx context.Context, in PanelInput) error { return p.node.Unlink(ctx, in.Name) },
 	"share": func(p *Panel, _ context.Context, in PanelInput) error {
 		_, err := p.node.Share(in.Name, in.Target, in.AllowLAN, in.ConfirmSensitive)
 		return err
@@ -155,6 +199,13 @@ var panelActions = map[string]func(*Panel, context.Context, PanelInput) error{
 func (p *Panel) handler() http.Handler {
 	handlers := map[string]func(string, *http.Request, http.ResponseWriter) (any, error){
 		"state": func(string, *http.Request, http.ResponseWriter) (any, error) { return p.state() },
+		"link": func(_ string, request *http.Request, w http.ResponseWriter) (any, error) {
+			var in PanelInput
+			if !readBody(w, request, &in) {
+				return nil, errors.New("bad request")
+			}
+			return p.node.Link(request.Context(), in.Name)
+		},
 	}
 	for name, action := range panelActions {
 		handlers[name] = func(_ string, request *http.Request, w http.ResponseWriter) (any, error) {

@@ -2,6 +2,8 @@
 # Builds Pillars.app and Pillars-VERSION.zip on a Mac, then opens the app once to check it.
 # Needs Go and Apple's command line tools. Use: scripts/mac-app.sh VERSION FOLDER
 # SIGN_IDENTITY names a Developer ID certificate; without it the app is signed for this Mac only.
+# NOTARY_PROFILE names credentials saved with "xcrun notarytool store-credentials"; with it Apple
+# checks the app, and other Macs open a downloaded copy without a warning.
 set -euo pipefail
 version=$1; mkdir -p "$2"; folder=$(cd "$2" && pwd)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a version: $version"; exit 1; }
@@ -38,8 +40,9 @@ cat >"$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$app/Contents/MacOS/among-node"
-codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$app"
+stamp=--timestamp=none; [ -z "${SIGN_IDENTITY:-}" ] || stamp=--timestamp
+codesign --force --options runtime $stamp --sign "${SIGN_IDENTITY:--}" "$app/Contents/MacOS/among-node"
+codesign --force --options runtime $stamp --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 
 # A private folder, so the check never sees this Mac's own identity or shares.
@@ -50,7 +53,14 @@ for _ in $(seq 60); do kill -0 $check 2>/dev/null || break; sleep 0.5; done
 kill $check 2>/dev/null && { echo "The app did not finish its check"; exit 1; }
 wait $check || { cat "$work/check/said"; exit 1; }
 cat "$work/check/said"
-grep -q "Join\|接入" "$work/check/said" || { echo "The menu does not offer to join"; exit 1; }
+grep -q "Sign in\|用账户登录" "$work/check/said" || { echo "The menu does not offer to sign in"; exit 1; }
 if pgrep -f "$app/Contents/MacOS/among-node" >/dev/null; then echo "The program outlived the app"; exit 1; fi
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  ditto -c -k --keepParent "$app" "$work/check.zip"
+  xcrun notarytool submit "$work/check.zip" --keychain-profile "$NOTARY_PROFILE" --wait | tee "$work/notary"
+  grep -q "status: Accepted" "$work/notary" || { echo "Apple did not accept the app"; exit 1; }
+  xcrun stapler staple "$app"
+  spctl --assess --type execute --verbose "$app"
+fi
 ditto -c -k --keepParent "$app" "$folder/Pillars-$version.zip"
 shasum -a 256 "$folder/Pillars-$version.zip"

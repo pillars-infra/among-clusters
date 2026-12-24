@@ -1,0 +1,351 @@
+package edgenode
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/quic-go/quic-go"
+)
+
+// Anyone with an account at the login provider may connect a few computers
+// without an operator's invitation. The program on the computer opens the
+// browser, which returns to a port on the same computer (RFC 8252). What comes
+// back is a short-lived code that only the program that asked can use.
+//
+// No operator watches these computers, so they are limited: only web pages, only
+// for single people with a personal link, and only for a while.
+
+const (
+	connectHost        = "connect" // where page names stand in a sign-in's state; those always end in -RANDOM
+	connectLifetime    = time.Minute
+	maxConnects        = 1000
+	accountInviteTTL   = 10 * time.Minute
+	maxAccountNodes    = 200 // computers connected by account, all accounts together
+	accountShareTTL    = 7 * 24 * time.Hour
+	accountRenewBefore = 24 * time.Hour
+	maxAccountPeople   = 10 // per shared page
+)
+
+var (
+	errAccountLimit   = errors.New("this account already has as many computers as it may connect; leave the network on one of them first")
+	errAccountBlocked = errors.New("this account may not connect computers")
+	errAccountFull    = errors.New("no more computers can be connected right now; try again later")
+	errAccountsOnly   = errors.New("only a computer connected with an account can do this; ask the network operator")
+
+	connectChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	connectState     = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+	connectSystems   = map[string]string{"darwin": "mac", "windows": "windows", "linux": "linux"}
+)
+
+// connectRequest is what the program on the computer asked for.
+type connectRequest struct {
+	Challenge, State, System string
+	Port                     int
+}
+
+// connectGrant is a finished sign-in that waits for the program to pick it up.
+type connectGrant struct {
+	account, challenge, system string
+	expires                    time.Time
+}
+
+func (r *Relay) accountsOpen(request *http.Request) bool {
+	return r.config.AccountComputers > 0 && r.pageName(request) == loginHost
+}
+
+func (r *Relay) serveConnect(w http.ResponseWriter, request *http.Request) {
+	if !r.accountsOpen(request) {
+		explain(w, request, http.StatusNotFound, "closed")
+		return
+	}
+	query := request.URL.Query()
+	port, _ := strconv.Atoi(query.Get("port"))
+	asked := connectRequest{Challenge: query.Get("challenge"), State: query.Get("state"), System: connectSystems[query.Get("system")], Port: port}
+	if port < 1024 || port > 65535 || !connectChallenge.MatchString(asked.Challenge) || !connectState.MatchString(asked.State) {
+		explain(w, request, http.StatusBadRequest, "connect-failed")
+		return
+	}
+	if !r.beginLogin(w, attempt{State: connectHost, Connect: &asked}, query) {
+		asked.answer(w, "error", loginFailed)
+	}
+}
+
+// answer returns the browser to the program. Every part was checked when the
+// program asked, and the host is always this same computer.
+func (c *connectRequest) answer(w http.ResponseWriter, name, value string) {
+	gateRedirect(w, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port))+"/?"+url.Values{"state": {c.State}, name: {value}}.Encode())
+}
+
+func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	started := r.takeAttempt(w, request)
+	if started.Connect == nil || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
+		explain(w, request, http.StatusBadRequest, "connect-failed")
+		return
+	}
+	login := r.login
+	if started.Backup {
+		login = r.backupLogin
+	}
+	if query.Get("code") == "" || login == nil { // for example, the person pressed cancel
+		started.Connect.answer(w, "error", loginFailed)
+		return
+	}
+	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
+	switch {
+	case err != nil:
+		r.config.Log.Warn("an account sign-in failed", "error", err)
+		started.Connect.answer(w, "error", loginFailed)
+	case !verified:
+		started.Connect.answer(w, "error", loginUnchecked)
+	default:
+		started.Connect.answer(w, "code", r.keepConnect(email, *started.Connect))
+	}
+}
+
+func (r *Relay) keepConnect(account string, asked connectRequest) string {
+	code, hash := newSecret()
+	now := r.config.now()
+	r.connectMu.Lock()
+	defer r.connectMu.Unlock()
+	maps.DeleteFunc(r.connects, func(_ string, c connectGrant) bool { return !now.Before(c.expires) })
+	if len(r.connects) < maxConnects { // otherwise the code is simply not accepted
+		r.connects[string(hash)] = connectGrant{account, asked.Challenge, asked.System, now.Add(connectLifetime)}
+	}
+	return code
+}
+
+// serveConnectCode swaps the code for an invitation. Only programs call it, and
+// only the one that knows the verifier behind the challenge gets an answer.
+func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
+	var input struct{ Code, Verifier string }
+	if !r.accountsOpen(request) || request.Header.Get("Origin") != "" || !readBody(w, request, &input) {
+		replyError(w, http.StatusBadRequest, errors.New("bad request"))
+		return
+	}
+	key := string(hashSecret(input.Code))
+	r.connectMu.Lock()
+	granted, ok := r.connects[key]
+	delete(r.connects, key)
+	r.connectMu.Unlock()
+	challenge := sha256.Sum256([]byte(input.Verifier))
+	if !ok || !r.config.now().Before(granted.expires) || granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
+		replyError(w, http.StatusForbidden, errors.New("the sign-in expired; try again"))
+		return
+	}
+	invite, err := r.inviteAccount(granted.account, granted.system)
+	if err != nil {
+		r.config.Log.Warn("an account cannot connect a computer", "error", err)
+		if !errors.Is(err, errAccountLimit) && !errors.Is(err, errAccountBlocked) && !errors.Is(err, errAccountFull) {
+			err = errors.New("the network could not save the registration; try again")
+		}
+		replyError(w, http.StatusForbidden, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"invitation": invite.Code, "account": granted.account})
+}
+
+// inviteAccount names the computer itself: the name is part of public page
+// addresses, and a computer's own name often contains that of its owner.
+func (r *Relay) inviteAccount(account, system string) (InviteResult, error) {
+	if system == "" {
+		system = "computer"
+	}
+	raw := make([]byte, 5)
+	_, _ = rand.Read(raw)
+	node := system + "-" + strings.ToLower(base32.StdEncoding.EncodeToString(raw))
+	if err := r.store.makeRoom(account, r.config.AccountComputers); err != nil {
+		return InviteResult{}, err
+	}
+	token, expires, err := r.store.invite(node, account, accountInviteTTL)
+	if err != nil {
+		return InviteResult{}, err
+	}
+	code, err := Invite{Node: node, Endpoints: r.config.Endpoints, Authority: r.store.state.AuthorityDER, Token: token, ExpiresAt: expires}.Encode()
+	return InviteResult{Node: node, Code: code, ExpiresAt: expires}, err
+}
+
+// makeRoom checks the limits and forgets invitations nobody can or will use:
+// expired ones, and earlier ones of the same account.
+func (s *store) makeRoom(account string, limit int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Blocked[account] {
+		return errAccountBlocked
+	}
+	own, all := 0, 0
+	for _, node := range s.state.Nodes {
+		if node.Account != "" {
+			all++
+		}
+		if node.Account == account {
+			own++
+		}
+	}
+	maps.DeleteFunc(s.state.Invites, func(_ string, invite inviteRecord) bool {
+		return invite.Account != "" && len(invite.UsedBy) == 0 && (invite.Account == account || !s.now().Before(invite.ExpiresAt))
+	})
+	for _, invite := range s.state.Invites {
+		if invite.Account != "" && len(invite.UsedBy) == 0 {
+			all++
+		}
+	}
+	switch {
+	case own >= limit:
+		return errAccountLimit
+	case all >= maxAccountNodes:
+		return errAccountFull
+	}
+	return nil
+}
+
+func (s *store) account(node string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Nodes[node].Account
+}
+
+// block also returns the account's computers and unused invitations.
+func (s *store) block(account string, blocked bool) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Blocked == nil {
+		s.state.Blocked = map[string]bool{}
+	}
+	var names []string
+	if delete(s.state.Blocked, account); blocked {
+		s.state.Blocked[account] = true
+		for name, node := range s.state.Nodes {
+			if node.Account == account {
+				names = append(names, name)
+			}
+		}
+		for name, invite := range s.state.Invites {
+			if invite.Account == account && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names, writePrivate(s.path, s.state)
+}
+
+// BlockAccount removes everything an account connected and keeps it out.
+func (r *Relay) BlockAccount(account string, blocked bool) error {
+	account, err := validEmail(account)
+	if err != nil {
+		return err
+	}
+	names, err := r.store.block(account, blocked)
+	failures := []error{err}
+	for _, name := range names {
+		failures = append(failures, r.Revoke(name))
+	}
+	return errors.Join(failures...)
+}
+
+// askRequest is one question from a computer outside its session, so that every
+// among-node command can ask it.
+type askRequest struct {
+	Do    string `json:"do"` // leave, link or unlink
+	Share string `json:"share,omitempty"`
+}
+type askResponse struct {
+	Error string       `json:"error,omitempty"`
+	Link  *VisitorLink `json:"link,omitempty"`
+}
+
+func (r *Relay) serveAsk(ctx context.Context, connection *quic.Conn) {
+	node, public, ok := r.identify(connection)
+	if !ok || !r.store.authorized(node, public) {
+		connection.CloseWithError(closeRevoked, "this computer is not registered")
+		return
+	}
+	r.oneRequest(ctx, connection, func(stream *quic.Stream) any {
+		var request askRequest
+		if readMessage(stream, &request) != nil {
+			return nil
+		}
+		link, err := r.answerAsk(node, public, request)
+		if err != nil {
+			return askResponse{Error: err.Error()}
+		}
+		return askResponse{Link: link}
+	})
+}
+
+func (r *Relay) answerAsk(node string, public ed25519.PublicKey, request askRequest) (*VisitorLink, error) {
+	account := r.store.account(node)
+	if account == "" {
+		return nil, errAccountsOnly
+	}
+	switch request.Do {
+	case "leave":
+		r.record(byComputer, node, "computer-left", node, "", "")
+		return nil, r.Revoke(node)
+	case "link":
+		return r.linkForOwner(node, request.Share)
+	case "unlink":
+		err := r.Withdraw(node, request.Share)
+		if err == nil {
+			r.record(byComputer, node, "links-removed", node, request.Share, "")
+		}
+		return nil, err
+	}
+	return nil, errors.New("the network does not know this request; update the relay")
+}
+
+// linkForOwner opens a page for one more person. The owner's own request takes
+// the place of an operator's approval, for a web page and a week only.
+func (r *Relay) linkForOwner(node, share string) (*VisitorLink, error) {
+	r.mu.Lock()
+	target := ""
+	if current := r.sessions[node]; current != nil {
+		target = current.shares[share]
+	}
+	r.mu.Unlock()
+	if target == "" {
+		return nil, fmt.Errorf("%q is not shared, or this computer is not connected", share)
+	}
+	grant, active := r.store.grant(node, share)
+	if active && grant.access() != AccessPeople {
+		return nil, errors.New("the network operator opened this service in another way")
+	}
+	people := r.store.visitors(node, share)
+	if !active || grant.Target != target {
+		people = nil // a new approval starts with an empty list
+	}
+	if len(people) >= maxAccountPeople {
+		return nil, fmt.Errorf("at most %d people can have a link; take all links back to start again", maxAccountPeople)
+	}
+	if !active || grant.Target != target || grant.ExpiresAt.Sub(r.config.now()) < accountRenewBefore {
+		if _, err := r.Approve(node, share, target, AccessPeople, 0, accountShareTTL); err != nil {
+			return nil, err
+		}
+	}
+	name := ""
+	for number := 1; name == "" || slices.ContainsFunc(people, func(v visitor) bool { return v.Name == name }); number++ {
+		name = fmt.Sprintf("Guest %d", number)
+	}
+	person, secret, grant, err := r.store.addVisitor(node, share, name, "", node)
+	if err != nil {
+		return nil, err
+	}
+	r.record(byComputer, node, "visitor-invited", node, share, person.Name)
+	link := r.visitorLink(person, secret, grant)
+	return &link, nil
+}

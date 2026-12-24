@@ -132,7 +132,11 @@ Pillars.console = (root) => {
     const who = event.by === "operator" && event.actor === "command line" ? t("命令行", "Command line") : event.actor, share = event.share, node = event.node, detail = event.detail;
     const texts = {
       "computer-invited": [`${who} 邀请了电脑 ${node}`, `${who} invited computer ${node}`],
-      "computer-joined": [`${node} 接入了网络`, `${node} joined`],
+      "computer-joined": detail ? [`${detail} 登录账户接入了 ${node}`, `${detail} signed in and connected ${node}`] : [`${node} 接入了网络`, `${node} joined`],
+      "computer-left": [`${node} 退出了网络`, `${node} left`],
+      "links-removed": [`${node} 收回了 ${share} 的全部链接`, `${node} took back every ${share} link`],
+      "account-blocked": [`${who} 禁止了账户 ${detail}`, `${who} blocked the account ${detail}`],
+      "account-unblocked": [`${who} 恢复了账户 ${detail}`, `${who} unblocked the account ${detail}`],
       "computer-removed": [`${who} 移除了 ${node}`, `${who} removed ${node}`],
       "share-requested": [`${node} 请求分享 ${share}（${detail}）`, `${node} asked to share ${share} (${detail})`],
       "share-stopped": [`${node} 停止分享 ${share}`, `${node} stopped sharing ${share}`],
@@ -172,7 +176,8 @@ Pillars.console = (root) => {
     if (!state) return root.replaceChildren(h("main", { className: "center" }, h("p", {}, problem ? Pillars.explain(problem) : t("正在读取…", "Loading…"))));
     now = new Date(state.now).getTime();
     canLogin = state.login;
-    const shares = state.nodes.flatMap((node) => node.shares.map((share) => ({ node, share })));
+    // Whoever connected a computer by account opens its pages, so those never wait for an operator.
+    const shares = state.nodes.flatMap((node) => node.shares.filter((share) => !node.account || !["pending", "changed"].includes(share.state)).map((share) => ({ node, share })));
     const waiting = shares.filter(({ share }) => share.state === "pending" || share.state === "changed"), rest = shares.filter((item) => !waiting.includes(item));
     document.title = waiting.length ? `(${waiting.length}) Pillars` : "Pillars"; // visible while another tab is in front
     root.replaceChildren(
@@ -194,8 +199,9 @@ Pillars.console = (root) => {
           h("aside", {},
             h("section", { className: "stack" }, h("h2", {}, t("电脑", "Computers")),
               h("ul", { className: "list" },
-                state.nodes.map((node) => h("li", {}, h("span", {}, h("span", { className: "row" }, h("span", { className: node.online ? "dot on" : "dot" }), h("strong", {}, node.name)), h("span", { className: "quiet small" }, node.online ? [t("在线", "Online"), node.platform].filter(Boolean).join(" · ") : t("不在线", "Offline"))),
-                  h("button", { type: "button", className: "plain", "data-key": `revoke-${node.name}`, onclick: () => ask(t(`移除 ${node.name}？`, `Remove ${node.name}?`), t("它会立即断开，所有批准作废。再次接入需要新的邀请。", "It is disconnected at once and all its approvals end. It needs a new invitation to return."), t("移除", "Remove"), () => call("/api/revoke", { node: node.name })) }, t("移除", "Remove")))),
+                state.nodes.map((node) => h("li", {}, h("span", {}, h("span", { className: "row" }, h("span", { className: node.online ? "dot on" : "dot" }), h("strong", {}, node.name)), h("span", { className: "quiet small" }, node.online ? [t("在线", "Online"), node.platform, node.account].filter(Boolean).join(" · ")  : [t("不在线", "Offline"), node.account].filter(Boolean).join(" · "))),
+                  h("button", { type: "button", className: "plain", "data-key": `revoke-${node.name}`, onclick: () => ask(t(`移除 ${node.name}？`, `Remove ${node.name}?`), t("它会立即断开，所有批准作废。再次接入需要新的邀请。", "It is disconnected at once and all its approvals end. It needs a new invitation to return."), t("移除", "Remove"), () => call("/api/revoke", { node: node.name })) }, t("移除", "Remove")),
+                  node.account && h("button", { type: "button", className: "plain", "data-key": `block-${node.name}`, onclick: () => ask(t(`禁止账户 ${node.account}？`, `Block ${node.account}?`), t("这个账户接入的所有电脑立即断开并移除，以后也不能再接入。", "Every computer this account connected is removed at once, and it cannot connect again."), t("禁止", "Block"), () => call("/api/block-account", { email: node.account })) }, t("禁止账户", "Block account")))),
                 state.invites.map((invite) => h("li", {}, h("span", {}, h("strong", {}, invite.node), h("br"), h("span", { className: "quiet small" }, t("邀请还没使用，", "Invited, "), left(invite.expiresAt, now))),
                   h("button", { type: "button", className: "plain", "data-key": `uninvite-${invite.node}`, onclick: () => act("revoke", { node: invite.node }, t("邀请已取消", "Invitation cancelled")) }, t("取消", "Cancel"))))),
               h("button", { type: "button", "data-key": "invite", onclick: inviteComputer }, t("邀请一台电脑", "Invite a computer"))),

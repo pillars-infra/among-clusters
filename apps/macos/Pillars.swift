@@ -13,10 +13,10 @@ struct Answer: Decodable {
         struct Person: Decodable { let name: String; let watching: Bool }
         struct ShareStatus: Decodable { let name, state: String; let expiresAt: String?; let access: String?; let people: [Person]? }
         struct Status: Decodable { let state: String; let shares: [ShareStatus]? }
-        let joined: Bool, node: String?, shares: [Share], status: Status, down: [String]?, failure: String?
+        let joined: Bool, node: String?, account: String?, signingIn: Bool?, shares: [Share], status: Status, down: [String]?, failure: String?
     }
     struct Service: Decodable { let port: Int, program: String, sensitive: String?, app: Bool? }
-    var state: State?, services: [Service]?, error: String?
+    var state: State?, services: [Service]?, link: String?, error: String?
 }
 
 /// The bundled among-node. Each request is one line of JSON, and so is each answer.
@@ -91,7 +91,7 @@ final class Item: NSMenuItem {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var program = Program(), timer: Timer?, item: NSStatusItem!
     private let menu = NSMenu()
-    private var state: Answer.State?, services: [Answer.Service] = [], working: String?, problem: String?, stopped = false
+    private var state: Answer.State?, services: [Answer.Service] = [], working: String?, problem: String?, stopped = false, note: String?
     private let checking = ProcessInfo.processInfo.environment["PILLARS_CHECK"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -143,14 +143,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func act(_ request: [String: Any], _ title: String) {
-        (working, problem) = (title, nil)
+        (working, problem, note) = (title, nil, nil)
         draw()
         program.ask(request) { [weak self] answer in
             guard let self else { return }
             if let state = answer.state { self.state = state }
             (self.working, self.problem) = (nil, answer.error.map(self.explain))
+            if let link = answer.link {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                self.note = t("链接已复制，发给一个人即可", "The link is copied. Send it to one person")
+            }
             self.draw()
-            if self.problem != nil { self.item.button?.performClick(nil) } // show why it did not work
+            if self.problem != nil || self.note != nil { self.item.button?.performClick(nil) } // show how it went
         }
     }
 
@@ -160,6 +165,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("not an invitation code", "刚复制的内容不是邀请码", "What you copied is not an invitation code"),
             ("incomplete or damaged", "邀请码不完整，请重新复制整段", "The invitation code is incomplete. Copy all of it"),
             ("missing required", "邀请码不完整，请重新复制整段", "The invitation code is incomplete. Copy all of it"),
+            ("as many computers", "这个账户能接入的电脑已经满了，请先在其中一台上永久退出", "This account has as many computers as it may connect. Leave the network on one of them first"),
+            ("may not connect", "这个账户不能接入电脑", "This account may not connect computers"),
+            ("no more computers", "现在接入的电脑太多，请稍后再试", "Too many computers are connected. Try again later"),
+            ("not verified", "这个账户的邮箱还没有验证，验证后再登录", "The email address of this account is not verified. Verify it, then sign in again"),
+            ("sign-in", "登录没有完成，请再试一次", "The sign-in did not finish. Try again"),
+            ("people can have a link", "这个服务的链接已经发满，请先收回所有链接", "This service has as many links as it may have. Take them back first"),
+            ("not a web page", "这不是网页，不能用链接打开", "This is not a web page, so a link cannot open it"),
+            ("not shared, or", "还没有连上网络，请稍等几秒再试", "Not connected yet. Try again in a few seconds"),
             ("cannot reach the network", "连不上网络，请检查网络后重试", "Cannot reach the network. Check your connection"),
             ("--allow-lan", "这是另一台设备的地址，菜单里只能分享本机服务", "That is another device. The menu shares this Mac only"),
             ("target", "刚复制的内容不是端口或本机地址", "What you copied is not a port or an address on this Mac"),
@@ -203,12 +216,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func contents(_ title: String) -> [NSMenuItem] {
         var items: [NSMenuItem] = [Item(title)]
         if let working { items.append(Item(working)) }
-        if let text = problem ?? state?.failure { items.append(Item("⚠︎ " + text)) }
+        if let note { items.append(Item("✓ " + note)) }
+        if let text = problem ?? state?.failure.map(explain) { items.append(Item("⚠︎ " + text)) }
         items.append(.separator())
         if stopped {
             items.append(Item(t("重新启动", "Start again")) { [weak self] in self?.launch() })
         } else if let state, working == nil {
-            items += state.joined ? joined(state) : [
+            items += state.joined ? joined(state) : state.signingIn == true ? [
+                Item(t("请在浏览器里完成登录", "Finish signing in in your browser")),
+                Item(t("重新打开登录页", "Open the sign-in page again")) { [weak self] in self?.signIn() },
+                Item(t("取消登录", "Cancel")) { [weak self] in self?.act(["do": "cancel"], t("正在取消…", "Cancelling…")) },
+            ] : [
+                Item(t("用账户登录…", "Sign in…")) { [weak self] in self?.signIn() },
                 Item(t("用刚复制的邀请码接入", "Join with the copied invitation code")) { [weak self] in
                     self?.act(["do": "join", "code": self?.copied() ?? ""], t("正在接入…", "Joining…"))
                 },
@@ -223,12 +242,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return items
     }
 
+    private func signIn() { act(["do": "signin"], t("正在打开浏览器…", "Opening your browser…")) }
+
     private func joined(_ state: Answer.State) -> [NSMenuItem] {
         if state.status.state == "removed" {
             return [Item(t("清除旧身份，以便重新接入", "Clear the old identity to join again")) { [weak self] in self?.act(["do": "leave"], t("正在清除…", "Clearing…")) }]
         }
         var items: [NSMenuItem] = []
         if let node = state.node { items.append(Item(t("这台电脑：", "This computer: ") + node)) }
+        if let account = state.account { items.append(Item(t("账户：", "Account: ") + account)) }
         items += state.shares.map { share($0, state) }
         items.append(Item(t("分享一个服务", "Share a service"), items: choices(state)))
         items.append(.separator())
@@ -238,7 +260,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             items.append(Item(t("连接", "Connect")) { [weak self] in self?.act(["do": "start"], t("正在连接…", "Connecting…")) })
         }
         items.append(Item(t("永久退出这个网络", "Leave this network for good"), items: [
-            Item(t("再次接入需要新的邀请码", "Returning needs a new invitation")),
+            Item(state.account != nil ? t("以后可以重新登录接入", "You can sign in again later") : t("再次接入需要新的邀请码", "Returning needs a new invitation")),
             Item(t("确认：删除这台电脑的身份和分享", "Confirm: delete this computer's identity and shares")) { [weak self] in
                 self?.act(["do": "leave"], t("正在退出网络…", "Leaving…"))
             },
@@ -250,15 +272,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = state.status.shares?.first { $0.name == share.name }
         let approved = status?.state == "approved", people = status?.people ?? [], watching = people.filter(\.watching).count
         let summary = state.down?.contains(share.name) == true ? t("服务没有运行", "not running") :
+            !approved && state.account != nil ? t("还没有人能打开", "nobody can open it yet") :
             !approved ? t("等管理员批准", "waiting for the operator") :
-            watching > 0 ? t("\(watching) 人正在看", "\(watching) viewing") : t("已批准", "approved")
+            watching > 0 ? t("\(watching) 人正在看", "\(watching) viewing") : state.account != nil ? t("\(people.count) 条链接有效", people.count == 1 ? "1 link" : "\(people.count) links") : t("已批准", "approved")
         var items: [NSMenuItem] = [Item(share.target)]
         if approved && status?.access != "people" { items.append(Item(t("网络里的程序可以使用", "Programs in the network can use it"))) }
-        items += people.map { Item(($0.watching ? "● " : "○ ") + $0.name + ($0.watching ? t("，正在看", ", viewing") : "")) }
+        items += people.map { Item(($0.watching ? "● " : "○ ") + person($0.name) + ($0.watching ? t("，正在看", ", viewing") : "")) }
         items.append(.separator())
+        if state.account != nil {
+            items.append(Item(t("复制给一个人的链接", "Copy a link for one person")) { [weak self] in self?.act(["do": "link", "name": share.name], t("正在生成链接…", "Making a link…")) })
+            items.append(Item(t("每人一条，只认第一个打开的浏览器，最长 7 天", "One each. It stays with the first browser, for up to 7 days")))
+            if approved { items.append(Item(t("收回所有链接", "Take back all links")) { [weak self] in self?.act(["do": "unlink", "name": share.name], t("正在收回…", "Taking back…")) }) }
+            items.append(.separator())
+        }
         items.append(Item(t("停止分享", "Stop sharing")) { [weak self] in self?.act(["do": "unshare", "name": share.name], t("正在停止…", "Stopping…")) })
         return Item("\(share.name)：\(summary)", items: items)
     }
+
+    /// The network numbers the people an owner gives links to.
+    private func person(_ name: String) -> String { name.hasPrefix("Guest ") ? t("访客 ", "Guest ") + name.dropFirst(6) : name }
 
     private func choices(_ state: Answer.State) -> [NSMenuItem] {
         let shared = Set(state.shares.map(\.target))
@@ -282,7 +314,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let target = self?.copied() ?? ""
             self?.act(["do": "share", "name": Self.name("web", Int(target.split(separator: ":").last ?? "") ?? 0), "target": target], t("正在请求分享…", "Asking to share…"))
         })
-        items.append(Item(t("管理员批准后，对方才能打开", "Others can open it only after the operator approves")))
+        items.append(Item(state.account != nil ? t("选好后，再给每个人复制一条链接", "Then copy a link for each person") : t("管理员批准后，对方才能打开", "Others can open it only after the operator approves")))
         return items
     }
 

@@ -11,9 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/re8ch/among-clusters/internal/edgenode"
@@ -21,6 +19,8 @@ import (
 
 const usage = `among-node connects this computer to a network, sharing only what you name.
 
+  among-node login                sign in with an account in the browser to connect
+       --network URL              another network than the public one of Pillars
   among-node join CODE            use an invitation code ("-" reads it from standard input)
   among-node up                   stay connected until stopped (keep this running)
   among-node panel                open a page to join, share, see who is watching and stop
@@ -31,12 +31,16 @@ const usage = `among-node connects this computer to a network, sharing only what
        --allow-lan                TARGET is another device on your local network
        --confirm-sensitive        TARGET is a remote-control service such as SSH
   among-node unshare NAME         stop offering it and drop its connections
+  among-node link NAME            connected by login: a personal link to a shared web
+                                  page for one more person, valid for up to a week
+  among-node unlink NAME          take back every link to it
   among-node status               show connection, shares and approvals
   among-node stop                 disconnect; shares are kept for the next "up"
   among-node leave                disconnect and delete this computer's key and shares
   among-node version
 
-Nothing is reachable until the network operator also approves a share.
+Nothing is reachable until the network operator also approves a share. On a computer
+connected by login, you open web pages to people yourself with link.
 `
 
 func main() {
@@ -59,12 +63,16 @@ func run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command, args := args[0], args[1:]
-	want := map[string]int{"join": 1, "share": 2, "unshare": 1}[command]
+	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1}[command]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	allowLAN, confirmSensitive := new(bool), new(bool)
 	if command == "share" {
 		flags.BoolVar(allowLAN, "allow-lan", false, "the target is another device on the local network")
 		flags.BoolVar(confirmSensitive, "confirm-sensitive", false, "the owner explicitly wants to share a remote-control service")
+	}
+	network := new(string)
+	if command == "login" {
+		flags.StringVar(network, "network", "", "sign-in address of the network, such as https://login.share.example.com")
 	}
 	noBrowser := new(bool)
 	if command == "panel" {
@@ -90,6 +98,16 @@ func run(args []string) error {
 		return fmt.Errorf("%s needs %d value(s), got %d; run among-node help", command, want, len(values))
 	}
 	switch command {
+	case "login":
+		name, account, err := node.SignIn(ctx, *network, func(link string) error {
+			fmt.Fprintln(os.Stderr, "Sign in with your browser. If it does not open, use this address on this computer:\n"+link)
+			_ = edgenode.OpenBrowser(link)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		return output(map[string]any{"joined": true, "node": name, "account": account, "next": "run among-node up and keep it running; nothing is shared yet"})
 	case "join":
 		code := values[0]
 		if code == "-" {
@@ -115,7 +133,7 @@ func run(args []string) error {
 			return err
 		}
 		link := panel.Link()
-		if *noBrowser || openBrowser(link) != nil {
+		if *noBrowser || edgenode.OpenBrowser(link) != nil {
 			if err = output(map[string]string{"open": link, "next": "open this link on this computer within 10 minutes; it works once"}); err != nil {
 				return err
 			}
@@ -126,9 +144,21 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return output(map[string]any{"share": share, "next": "the network operator must approve it before anyone can connect"})
+		next := "the network operator must approve it before anyone can connect"
+		if view, viewErr := node.View(); viewErr == nil && view.Account != "" {
+			next = "nobody can open it yet; run among-node link " + share.Name + " for each person who may"
+		}
+		return output(map[string]any{"share": share, "next": next})
+	case "link":
+		link, err := node.Link(ctx, values[0])
+		if err != nil {
+			return err
+		}
+		return output(link)
 	case "unshare":
 		err = node.Unshare(values[0])
+	case "unlink":
+		err = node.Unlink(ctx, values[0])
 	case "stop":
 		err = node.Stop()
 	case "leave":
@@ -151,17 +181,6 @@ func run(args []string) error {
 		return err
 	}
 	return output(map[string]bool{"ok": true})
-}
-
-func openBrowser(link string) error {
-	name, args := "xdg-open", []string{link}
-	switch runtime.GOOS {
-	case "darwin":
-		name = "open"
-	case "windows":
-		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", link}
-	}
-	return exec.Command(name, args...).Run()
 }
 
 func output(value any) error {

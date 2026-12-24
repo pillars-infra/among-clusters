@@ -27,24 +27,27 @@ const (
 )
 
 type RelayConfig struct {
-	Directory      string
-	TrustDomain    string
-	Listen         string      // UDP address computers dial
-	Endpoints      []string    // public HOST:PORT values, and https:// addresses of the fallback
-	Fallback       string      // TCP address for computers whose network blocks UDP; empty is off
-	NotifyURL      string      // chat webhook that hears what operators should act on; a secret
-	Login          LoginConfig // lets visitors sign in instead of using a personal link
-	LoginBackup    LoginConfig // takes over while Login does not answer
-	NotifyLanguage string      // en (default) or zh
-	PublishHost    string      // address approved services listen on
-	PublishFrom    int
-	PublishTo      int
-	Console        string // TCP address of the operator's web console; empty is off
-	ConsoleURL     string // address operators type, such as http://localhost:8445
-	Visitors       string // TCP address of the gate for named visitors; empty is off
-	VisitorsURL    string // address visitors get, such as https://*.share.example.com
-	Log            *slog.Logger
-	now            func() time.Time
+	Directory   string
+	TrustDomain string
+	Listen      string      // UDP address computers dial
+	Endpoints   []string    // public HOST:PORT values, and https:// addresses of the fallback
+	Fallback    string      // TCP address for computers whose network blocks UDP; empty is off
+	NotifyURL   string      // chat webhook that hears what operators should act on; a secret
+	Login       LoginConfig // lets visitors sign in instead of using a personal link
+	LoginBackup LoginConfig // takes over while Login does not answer
+	// AccountComputers is how many computers anyone who signs in may connect
+	// without an invitation; 0 is off.
+	AccountComputers int
+	NotifyLanguage   string // en (default) or zh
+	PublishHost      string // address approved services listen on
+	PublishFrom      int
+	PublishTo        int
+	Console          string // TCP address of the operator's web console; empty is off
+	ConsoleURL       string // address operators type, such as http://localhost:8445
+	Visitors         string // TCP address of the gate for named visitors; empty is off
+	VisitorsURL      string // address visitors get, such as https://*.share.example.com
+	Log              *slog.Logger
+	now              func() time.Time
 }
 
 type session struct {
@@ -92,6 +95,9 @@ type Relay struct {
 	visitorSuffix string
 	login         *loginProvider // nil when off
 	backupLogin   *loginProvider // used while login does not answer; nil when off
+
+	connectMu sync.Mutex
+	connects  map[string]connectGrant // by hash of the code
 }
 
 func NewRelay(config RelayConfig) (*Relay, error) {
@@ -136,7 +142,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, enrolling: make(chan struct{}, 32)}
+	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, enrolling: make(chan struct{}, 32)}
 	if r.activity, err = openActivity(config.Directory); err != nil {
 		return nil, err
 	}
@@ -154,6 +160,9 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix, "callback"); err != nil {
 			return nil, err
 		}
+	}
+	if config.AccountComputers < 0 || (config.AccountComputers > 0 && r.login == nil) {
+		return nil, errors.New("connecting computers by account needs a login provider; set --login-issuer")
 	}
 	if config.LoginBackup != (LoginConfig{}) {
 		if r.login == nil {
@@ -219,11 +228,11 @@ func (r *Relay) tlsConfig() *tls.Config {
 	roots.AddCert(r.store.authority)
 	enroll := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{enrollALPN}, GetCertificate: r.certificate}
 	member := enroll.Clone()
-	member.NextProtos = []string{sessionALPN}
+	member.NextProtos = []string{sessionALPN, askALPN}
 	member.ClientAuth = tls.RequireAndVerifyClientCert
 	member.ClientCAs = roots
 	member.Time = r.config.now
-	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sessionALPN, enrollALPN},
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sessionALPN, askALPN, enrollALPN},
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == enrollALPN {
 				return enroll, nil
@@ -269,9 +278,12 @@ func (r *Relay) accept(ctx context.Context, listener *quic.Listener) error {
 			return err
 		}
 		go func() {
-			if connection.ConnectionState().TLS.NegotiatedProtocol == enrollALPN {
+			switch connection.ConnectionState().TLS.NegotiatedProtocol {
+			case enrollALPN:
 				r.serveEnrollment(ctx, connection)
-			} else {
+			case askALPN:
+				r.serveAsk(ctx, connection)
+			default:
 				r.serveSession(ctx, connection)
 			}
 			if r.fallback != nil {
@@ -307,7 +319,9 @@ func (r *Relay) shutdown() {
 	r.socket.Close() // free the port even if a handshake was still in progress
 }
 
-func (r *Relay) serveEnrollment(ctx context.Context, connection *quic.Conn) {
+// oneRequest answers a single question on a connection and lets the computer
+// close it. A nil answer is not sent.
+func (r *Relay) oneRequest(ctx context.Context, connection *quic.Conn, answer func(*quic.Stream) any) {
 	select {
 	case r.enrolling <- struct{}{}:
 		defer func() { <-r.enrolling }()
@@ -324,22 +338,9 @@ func (r *Relay) serveEnrollment(ctx context.Context, connection *quic.Conn) {
 	}
 	deadline, _ := ctx.Deadline()
 	_ = stream.SetDeadline(deadline)
-	var request enrollRequest
-	if readMessage(stream, &request) != nil {
+	response := answer(stream)
+	if response == nil {
 		return
-	}
-	node, der, err := r.store.enroll(request.Token, request.PublicKey)
-	response := enrollResponse{}
-	if err != nil {
-		response.Error = errInvite.Error()
-		if !errors.Is(err, errInvite) {
-			response.Error = "the relay could not save the registration; try again"
-		}
-		r.config.Log.Warn("enrollment refused", "remote", connection.RemoteAddr().String(), "error", err)
-	} else {
-		response.CertificatePEM = certificatePEM(der)
-		r.config.Log.Info("node enrolled", "node", node, "remote", connection.RemoteAddr().String())
-		r.record(byComputer, node, "computer-joined", node, "", "")
 	}
 	_ = writeMessage(stream, response)
 	stream.Close()
@@ -350,16 +351,42 @@ func (r *Relay) serveEnrollment(ctx context.Context, connection *quic.Conn) {
 	}
 }
 
-func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
+func (r *Relay) serveEnrollment(ctx context.Context, connection *quic.Conn) {
+	r.oneRequest(ctx, connection, func(stream *quic.Stream) any {
+		var request enrollRequest
+		if readMessage(stream, &request) != nil {
+			return nil
+		}
+		node, der, err := r.store.enroll(request.Token, request.PublicKey)
+		if err != nil {
+			response := enrollResponse{Error: errInvite.Error()}
+			if !errors.Is(err, errInvite) {
+				response.Error = "the relay could not save the registration; try again"
+			}
+			r.config.Log.Warn("enrollment refused", "remote", connection.RemoteAddr().String(), "error", err)
+			return response
+		}
+		r.config.Log.Info("node enrolled", "node", node, "remote", connection.RemoteAddr().String())
+		r.record(byComputer, node, "computer-joined", node, "", r.store.account(node))
+		return enrollResponse{CertificatePEM: certificatePEM(der)}
+	})
+}
+
+// identify reads which computer a verified certificate belongs to.
+func (r *Relay) identify(connection *quic.Conn) (node string, public ed25519.PublicKey, ok bool) {
 	certificates := connection.ConnectionState().TLS.PeerCertificates
 	if len(certificates) == 0 || len(certificates[0].URIs) != 1 {
-		connection.CloseWithError(closeRevoked, "identity required")
-		return
+		return "", nil, false
 	}
 	id := certificates[0].URIs[0]
 	node, isNode := strings.CutPrefix(id.Path, nodePath)
 	public, isKey := certificates[0].PublicKey.(ed25519.PublicKey)
-	if !isNode || !isKey || id.Host != r.config.TrustDomain {
+	return node, public, isNode && isKey && id.Host == r.config.TrustDomain
+}
+
+func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
+	node, public, ok := r.identify(connection)
+	if !ok {
 		connection.CloseWithError(closeRevoked, "identity required")
 		return
 	}
@@ -603,7 +630,7 @@ func (r *Relay) Invite(node string, ttl time.Duration) (InviteResult, error) {
 	if err := errors.Join(ValidName(node), checkTTL(ttl, MaxInviteTTL)); err != nil {
 		return InviteResult{}, err
 	}
-	token, expires, err := r.store.invite(node, ttl)
+	token, expires, err := r.store.invite(node, "", ttl)
 	if err != nil {
 		return InviteResult{}, err
 	}
@@ -768,6 +795,7 @@ type NodeView struct {
 	Platform   string      `json:"platform,omitempty"`
 	Version    string      `json:"version,omitempty"`
 	EnrolledAt time.Time   `json:"enrolledAt"`
+	Account    string      `json:"account,omitempty"` // whose sign-in connected it
 	Shares     []ShareView `json:"shares"`
 }
 
@@ -778,7 +806,7 @@ func (r *Relay) Nodes() []NodeView {
 	grants := r.store.activeGrants()
 	views := []NodeView{}
 	for _, name := range names {
-		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Shares: []ShareView{}}
+		view := NodeView{Name: name, EnrolledAt: records[name].EnrolledAt, Account: records[name].Account, Shares: []ShareView{}}
 		offered, down := map[string]string{}, map[string]bool{}
 		if current := r.sessions[name]; current != nil {
 			view.Online, view.Platform, view.Version, offered, down = true, current.platform, current.version, current.shares, current.down

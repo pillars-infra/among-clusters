@@ -36,6 +36,11 @@ jobs:
           python3 scripts/test_edge_node_login.py /tmp/edge-node-login.yaml
           if helm template relay charts/edge-node $pages,pages.login.backupIssuer=https://backup.example,pages.login.backupClientID=b; then exit 1; fi
           if helm template relay charts/edge-node $relay,$login; then exit 1; fi
+          # A public client has no secret, and may let accounts connect computers.
+          helm template relay charts/edge-node $pages,pages.login.issuer=https://idp.example,pages.login.clientID=a,pages.login.accountComputers=3 >/tmp/edge-node-accounts.yaml
+          grep -q -- '--account-computers=3' /tmp/edge-node-accounts.yaml
+          if grep -q NODE_RELAY_LOGIN_SECRET /tmp/edge-node-accounts.yaml; then exit 1; fi
+          if helm template relay charts/edge-node $pages,pages.login.accountComputers=3; then exit 1; fi
           python3 scripts/test_edge_node_chart.py /tmp/edge-node-pages.yaml deploy/edge-node/pages.yaml
           mkdir /tmp/release && echo program >/tmp/release/among-node
           scripts/edge-node-release.sh 0.0.1-test.1 ghcr.io/example/relay $digest "$GITHUB_SHA" /tmp/release

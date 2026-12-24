@@ -22,10 +22,12 @@ type inviteRecord struct {
 	TokenHash []byte            `json:"tokenHash"`
 	ExpiresAt time.Time         `json:"expiresAt"`
 	UsedBy    ed25519.PublicKey `json:"usedBy,omitempty"`
+	Account   string            `json:"account,omitempty"`
 }
 type nodeRecord struct {
 	PublicKey  ed25519.PublicKey `json:"publicKey"`
 	EnrolledAt time.Time         `json:"enrolledAt"`
+	Account    string            `json:"account,omitempty"` // whose sign-in connected it; empty if an operator invited it
 }
 
 // Grant is the operator's time-limited approval of one exact share target.
@@ -56,6 +58,7 @@ type relayState struct {
 	Grants       map[string]Grant        `json:"grants"`
 	Visitors     map[string]visitor      `json:"visitors,omitempty"` // by visitor ID
 	Paused       bool                    `json:"paused,omitempty"`
+	Blocked      map[string]bool         `json:"blocked,omitempty"` // accounts that may not connect computers
 }
 
 // store is the single writer of the relay's durable decisions.
@@ -100,7 +103,7 @@ func openStore(directory, trustDomain string, now func() time.Time) (*store, err
 	return s, err
 }
 
-func (s *store) invite(node string, ttl time.Duration) (token string, expires time.Time, err error) {
+func (s *store) invite(node, account string, ttl time.Duration) (token string, expires time.Time, err error) {
 	secret := make([]byte, 32)
 	if _, err = rand.Read(secret); err != nil {
 		return "", time.Time{}, err
@@ -114,7 +117,7 @@ func (s *store) invite(node string, ttl time.Duration) (token string, expires ti
 	}
 	expires = s.now().Add(ttl).UTC().Truncate(time.Second)
 	previous, existed := s.state.Invites[node]
-	s.state.Invites[node] = inviteRecord{Node: node, TokenHash: hash[:], ExpiresAt: expires}
+	s.state.Invites[node] = inviteRecord{Node: node, TokenHash: hash[:], ExpiresAt: expires, Account: account}
 	if err = writePrivate(s.path, s.state); err != nil {
 		if existed {
 			s.state.Invites[node] = previous
@@ -151,7 +154,7 @@ func (s *store) enroll(token string, public ed25519.PublicKey) (string, []byte, 
 			used := invite
 			used.UsedBy = public
 			s.state.Invites[node] = used
-			s.state.Nodes[node] = nodeRecord{PublicKey: public, EnrolledAt: s.now().UTC()}
+			s.state.Nodes[node] = nodeRecord{PublicKey: public, EnrolledAt: s.now().UTC(), Account: invite.Account}
 			if err = writePrivate(s.path, s.state); err != nil {
 				s.state.Invites[node] = invite
 				delete(s.state.Nodes, node)
@@ -276,7 +279,7 @@ func (s *store) openInvites() []InviteView {
 	defer s.mu.Unlock()
 	open := []InviteView{}
 	for node, invite := range s.state.Invites {
-		if len(invite.UsedBy) == 0 && s.now().Before(invite.ExpiresAt) {
+		if len(invite.UsedBy) == 0 && invite.Account == "" && s.now().Before(invite.ExpiresAt) {
 			open = append(open, InviteView{Node: node, ExpiresAt: invite.ExpiresAt})
 		}
 	}

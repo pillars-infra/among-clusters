@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +32,8 @@ type membership struct {
 	Authority      []byte             `json:"authority"`         // relay CA certificate, DER
 	PrivateKey     ed25519.PrivateKey `json:"privateKey"`
 	CertificatePEM []byte             `json:"certificatePem,omitempty"`
-	TokenSHA256    string             `json:"tokenSha256"` // recognises a retry of the same invitation
+	TokenSHA256    string             `json:"tokenSha256"`       // recognises a retry of the same invitation
+	Account        string             `json:"account,omitempty"` // who signed in to connect it; empty with an invitation
 }
 
 // NodeStatus is written by the running process for the status command.
@@ -54,10 +56,11 @@ type Node struct {
 	Log       *slog.Logger
 	poll      time.Duration
 	heartbeat time.Duration
+	web       *http.Client
 }
 
 func OpenNode(directory string) *Node {
-	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, heartbeat: 10 * time.Second}
+	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, heartbeat: 10 * time.Second, web: &http.Client{}}
 }
 
 func DefaultNodeDirectory() (string, error) {
@@ -189,28 +192,34 @@ func (n *Node) Join(ctx context.Context, code string) (string, error) {
 
 func enrollAt(ctx context.Context, endpoint string, invite Invite, public ed25519.PublicKey) (enrollResponse, error) {
 	var response enrollResponse
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	config, err := clientTLS(invite.Authority, enrollALPN)
 	if err != nil {
 		return response, err
 	}
+	err = exchange(ctx, endpoint, config, enrollRequest{Token: invite.Token, PublicKey: public}, &response)
+	return response, err
+}
+
+// exchange opens a connection for one question and its answer.
+func exchange(ctx context.Context, endpoint string, config *tls.Config, request, response any) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	connection, hangUp, err := dialRelay(ctx, endpoint, config)
 	if err != nil {
-		return response, err
+		return err
 	}
 	defer hangUp()
 	defer connection.CloseWithError(closeNormal, "")
 	stream, err := connection.OpenStreamSync(ctx)
 	if err != nil {
-		return response, err
+		return err
 	}
 	deadline, _ := ctx.Deadline()
 	_ = stream.SetDeadline(deadline)
-	if err = writeMessage(stream, enrollRequest{Token: invite.Token, PublicKey: public}); err != nil {
-		return response, err
+	if err = writeMessage(stream, request); err != nil {
+		return err
 	}
-	return response, readMessage(stream, &response)
+	return readMessage(stream, response)
 }
 
 func (n *Node) Share(name, target string, allowLAN, confirmSensitive bool) (Share, error) {
@@ -267,9 +276,20 @@ func (n *Node) stopped() bool {
 }
 
 // Leave deletes this computer's key and shares. A running process notices the
-// missing key and disconnects.
+// missing key and disconnects. A computer connected by account also tells the
+// network, which frees its place; without an answer it leaves all the same.
 func (n *Node) Leave() error {
 	var failures []error
+	member, err := n.membership()
+	if err == nil && member.Account != "" {
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := ask(ctx, member, askRequest{Do: "leave"}); err != nil {
+				n.Log.Warn("the network did not hear that this computer left", "error", err)
+			}
+		}()
+	}
 	for _, name := range []string{"identity.json", "shares.json", "status.json", "stopped.json", "shares.lock"} {
 		if err := os.Remove(n.file(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
@@ -279,11 +299,12 @@ func (n *Node) Leave() error {
 }
 
 type LocalView struct {
-	Joined bool       `json:"joined"`
-	Down   []string   `json:"down,omitempty"` // shares whose service does not answer
-	Node   string     `json:"node,omitempty"`
-	Shares []Share    `json:"shares"`
-	Status NodeStatus `json:"status"`
+	Joined  bool       `json:"joined"`
+	Down    []string   `json:"down,omitempty"` // shares whose service does not answer
+	Node    string     `json:"node,omitempty"`
+	Account string     `json:"account,omitempty"` // who signed in to connect it
+	Shares  []Share    `json:"shares"`
+	Status  NodeStatus `json:"status"`
 }
 
 func (n *Node) View() (LocalView, error) {
@@ -295,7 +316,7 @@ func (n *Node) View() (LocalView, error) {
 	if err != nil {
 		return view, err
 	}
-	view.Joined, view.Node = true, member.Node
+	view.Joined, view.Node, view.Account = true, member.Node, member.Account
 	shares, err := n.readShares()
 	if err != nil {
 		return view, err
@@ -352,6 +373,9 @@ func (n *Node) Run(ctx context.Context) error {
 		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint})
 		started := time.Now()
 		err = n.runSession(ctx, member, endpoint)
+		if current, gone := n.membership(); gone != nil || !current.PrivateKey.Equal(member.PrivateKey) {
+			return nil // the owner left, so what the relay said about it does not matter
+		}
 		var closed *quic.ApplicationError
 		if errors.As(err, &closed) && closed.Remote {
 			switch closed.ErrorCode {
