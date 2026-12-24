@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -28,6 +29,10 @@ func (c *clock) advance(d time.Duration) {
 	c.offset += d
 }
 
+var nextPort atomic.Int32
+
+// freePorts returns a TCP port below the range systems hand out for port 0. Otherwise
+// an echo server started later in the test could get the port that must stay closed.
 func freePorts(t *testing.T) (udp string, tcp int) {
 	t.Helper()
 	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -35,12 +40,15 @@ func freePorts(t *testing.T) (udp string, tcp int) {
 		t.Fatal(err)
 	}
 	defer packet.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		tcp = 20000 + (os.Getpid()*97+int(nextPort.Add(1)))%10000
+		if listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", itoa(tcp))); err == nil {
+			listener.Close()
+			return packet.LocalAddr().String(), tcp
+		}
 	}
-	defer listener.Close()
-	return packet.LocalAddr().String(), listener.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free TCP port")
+	return
 }
 
 type network struct {
