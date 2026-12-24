@@ -14,7 +14,7 @@ import (
 // The desktop app starts this program and talks to it over a pipe.
 func TestAppModeAnswersAndEndsWithTheApp(t *testing.T) {
 	if os.Getenv("AMONG_NODE_TEST_MAIN") == "1" {
-		os.Args = []string{"among-node", "panel", "--app"}
+		os.Args = []string{"among-node", "app"}
 		main()
 		os.Exit(0)
 	}
@@ -51,15 +51,16 @@ func TestAppModeAnswersAndEndsWithTheApp(t *testing.T) {
 		}
 		return answer
 	}
-	first, second := string(ask("link")["link"]), string(ask("link")["link"])
-	if !strings.HasPrefix(first, `"http://localhost:`) || first == second {
-		t.Fatalf("each link must be new: %s", first)
-	}
-	if state := string(ask("status")["status"]); !strings.Contains(state, `"joined":false`) {
+	if state := string(ask(`{"do":"state"}`)["state"]); !strings.Contains(state, `"joined":false`) {
 		t.Fatal(state)
 	}
-	if ask("else")["error"] == nil {
-		t.Fatal("an unknown request must be refused")
+	if answer := ask(`{"do":"join","code":"nonsense"}`); answer["error"] == nil || answer["state"] == nil {
+		t.Fatal("a wrong code must be refused, with the state unchanged")
+	}
+	for _, request := range []string{`{"do":"else"}`, "no JSON"} {
+		if ask(request)["error"] == nil {
+			t.Fatalf("%s must be refused", request)
+		}
 	}
 	in.Close()
 	go func() { ended <- child.Wait() }()

@@ -34,7 +34,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>PillarsVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
@@ -44,13 +44,13 @@ codesign --verify --deep --strict "$app"
 
 # A private folder, so the check never sees this Mac's own identity or shares.
 mkdir "$work/check"
-AMONG_NODE_HOME="$work/check/home" PILLARS_CHECK="$work/check" "$app/Contents/MacOS/Pillars" >"$work/check/said" &
+AMONG_NODE_HOME="$work/check/home" PILLARS_CHECK=1 "$app/Contents/MacOS/Pillars" >"$work/check/said" &
 check=$!
 for _ in $(seq 60); do kill -0 $check 2>/dev/null || break; sleep 0.5; done
 kill $check 2>/dev/null && { echo "The app did not finish its check"; exit 1; }
 wait $check || { cat "$work/check/said"; exit 1; }
 cat "$work/check/said"
-cp "$work/check/panel.png" "$folder/panel.png"
+grep -q "Join\|接入" "$work/check/said" || { echo "The menu does not offer to join"; exit 1; }
 if pgrep -f "$app/Contents/MacOS/among-node" >/dev/null; then echo "The program outlived the app"; exit 1; fi
 ditto -c -k --keepParent "$app" "$folder/Pillars-$version.zip"
 shasum -a 256 "$folder/Pillars-$version.zip"
