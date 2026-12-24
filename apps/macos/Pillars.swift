@@ -523,6 +523,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { print("a window is open"); exit(1) }
+        print("sandbox: \(ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil ? "no" : "yes"), found: \(services.map { "\($0.program):\($0.port)" }.joined(separator: " "))")
         print("menu:")
         show(menu, "  ")
         if let data = FileManager.default.contents(atPath: folder + "/sample.json") {
