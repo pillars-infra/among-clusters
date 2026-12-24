@@ -68,6 +68,20 @@ func TestPublicPageNeedsPermissionShowsANoticeAndEnds(t *testing.T) {
 	if status, _, _ := stranger.do("POST", "/.pillars/seen", "{}"); status != http.StatusOK {
 		t.Fatal(status)
 	}
+	if status, _, _ := stranger.do("GET", "/.pillars/report", ""); status != http.StatusOK {
+		t.Fatal("no page to report from", status)
+	}
+	for _, bad := range []string{"{}", `{"reason":"<b>my own words</b>"}`} {
+		if status, _, _ := stranger.do("POST", "/.pillars/report", bad); status != http.StatusBadRequest {
+			t.Fatal("accepted a report without a known reason", status)
+		}
+	}
+	if status, body, _ := stranger.do("POST", "/.pillars/report", `{"reason":"deceives"}`); status != http.StatusOK || !strings.Contains(body, "reported") {
+		t.Fatal("cannot report", status, body)
+	}
+	if last := n.relay.activity.newest(1)[0]; last.Action != "page-reported" || last.Node != "alice" || last.Share != "web" || last.Detail != "deceives" {
+		t.Fatalf("%+v", last)
+	}
 	opens := func(b *browser) bool {
 		status, body, _ := b.do("GET", "/", "", "Accept", "text/html")
 		return status == http.StatusOK && body == "the page"
@@ -89,6 +103,9 @@ func TestPublicPageNeedsPermissionShowsANoticeAndEnds(t *testing.T) {
 	// Closing it keeps the people with a link.
 	if err = node.Unpublish(ctx, "web"); err != nil || opens(stranger) || !opens(friend) {
 		t.Fatal("unpublish", err)
+	}
+	if status, _, _ := stranger.do("POST", "/.pillars/report", `{"reason":"other"}`); status != http.StatusNotFound {
+		t.Fatal("reported a page that is not public", status)
 	}
 	if _, err = node.Publish(ctx, "web", 30*time.Minute); err != nil || !opens(stranger) {
 		t.Fatal(err)

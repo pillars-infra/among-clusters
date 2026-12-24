@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -201,6 +202,27 @@ func (r *Relay) serveNoticeSeen(w http.ResponseWriter, request *http.Request) {
 	}
 	r.setGateCookie(w, r.noticeCookie(), "seen", noticeDuration)
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// reportReasons are the only words a stranger can put into the relay's record.
+var reportReasons = []string{"deceives", "illegal", "other"}
+
+// serveReport lets anyone tell the operator about a public page. It keeps
+// nothing about who reported, and does not close the page: otherwise anyone
+// could close anyone's page.
+func (r *Relay) serveReport(w http.ResponseWriter, request *http.Request) {
+	var input struct{ Reason string }
+	if !sameOrigin(request, r.visitorScheme) || !readBody(w, request, &input) || !slices.Contains(reportReasons, input.Reason) {
+		replyError(w, http.StatusBadRequest, errors.New("bad request"))
+		return
+	}
+	_, grant, ok := r.anyone(request)
+	if !ok {
+		replyError(w, http.StatusNotFound, errors.New("closed"))
+		return
+	}
+	r.record(byVisitor, "someone", "page-reported", grant.Node, grant.Share, input.Reason)
+	reply(w, http.StatusOK, map[string]string{"state": "reported"})
 }
 
 // Publish opens a share to everyone for a while and returns its address.

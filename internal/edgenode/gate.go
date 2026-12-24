@@ -70,6 +70,10 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("POST "+gatePrefix+"open", func(w http.ResponseWriter, request *http.Request) { r.serveLink(w, request, true) })
 	mux.HandleFunc("GET "+gatePrefix+"state", r.serveGateState)
 	mux.HandleFunc("POST "+gatePrefix+"seen", r.serveNoticeSeen)
+	mux.HandleFunc("GET "+gatePrefix+"report", func(w http.ResponseWriter, _ *http.Request) {
+		servePageState(w, http.StatusOK, "visitor.html", "report")
+	})
+	mux.HandleFunc("POST "+gatePrefix+"report", r.serveReport)
 	mux.HandleFunc("GET "+gatePrefix+"login", r.serveLoginStart)
 	mux.HandleFunc("GET "+gatePrefix+"callback", r.serveLoginCallback)
 	mux.HandleFunc("GET "+gatePrefix+backupCallback, r.serveLoginCallback)
