@@ -72,6 +72,8 @@ func (n *notifier) text(event Event) string {
 		text = say("%s tried to open %s on %s but is not on the list. Invite this address if that is right.", "%s 想打开 %s（在 %s 上），但不在名单里。如果应该让对方看，请用这个邮箱邀请。", actor, share, node)
 	case "link-refused":
 		text = say("Blocked: another browser tried %[1]s's link to %[3]s on %[2]s. If %[1]s changed device, make a new link.", "已拦下：有人用另一个浏览器打开 %s 的链接（%s 上的 %s）。如果是本人换了设备，请换一条新链接。", actor, node, share)
+	case "page-reported":
+		text = say("Someone reported the public page %[2]s on %[1]s (%[3]s). Look at it, and take the permission back if it is harmful.", "有人举报了 %s 上公开的网页 %s（%s）。请看一下，有害的话收回它的公开权限。", node, share, detail)
 	default:
 		return ""
 	}

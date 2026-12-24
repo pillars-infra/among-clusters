@@ -21,6 +21,8 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。如果一直不行，请告诉邀请你的人。", "Try again. If it keeps failing, tell the person who invited you.")],
       "connect-failed": [t("登录没有完成", "Sign-in did not finish"), t("请关闭这个页面，回到电脑上的 Pillars 重新登录。", "Close this page and sign in again from Pillars on your computer.")],
       notice: [t("先看一眼再打开", "Before you open this page"), t(`这个网页运行在别人的电脑 ${node} 上，内容由对方负责，Pillars 没有检查过。不要在里面输入其他网站的密码、验证码或银行卡号。`, `This page runs on someone's own computer, ${node}. They are responsible for it and Pillars has not checked it. Do not enter passwords or codes for other sites, or card numbers.`)],
+      report: [t("举报这个网页", "Report this page"), t("哪里有问题？举报会发给网络管理员，不记录你是谁。", "What is wrong with it? The network operator gets the report. Nothing about you is recorded.")],
+      reported: [t("已收到举报", "Report received"), t("谢谢。管理员会查看这个网页。你可以关闭这里了。", "Thank you. The operator will look at this page. You can close this window.")],
       ready: [t("正在打开…", "Opening…")],
       "not-a-page": [t(`${share} 不是网页`, `${share} is not a web page`), t("那个地址有程序在运行，但它没有返回网页。请告诉邀请你的人检查端口。", "A program answers there, but not with a web page. Ask the person who invited you to check the port.")],
     }[state] || [t("暂时打不开", "Cannot open this right now"), t("请稍后刷新。", "Reload in a moment.")];
@@ -28,6 +30,8 @@ Pillars.visitor = (root, { secret, enter, because }) => {
       h("h1", {}, title), text && h("p", {}, text),
       state === "invited" && h("button", { type: "button", className: "main", onclick: spend }, t(`打开 ${share}`, `Open ${share}`)),
       state === "notice" && h("button", { type: "button", className: "main", onclick: agree }, t("知道了，打开", "I understand, open it")),
+      state === "notice" && h("button", { type: "button", onclick: () => show({ state: "report" }) }, t("举报这个网页", "Report this page")),
+      state === "report" && [["deceives", t("假冒别人，或骗取密码和钱", "It deceives people or asks for passwords or money")], ["illegal", t("内容违法", "Its content is illegal")], ["other", t("其他问题", "Something else")]].map(([reason, words]) => h("button", { type: "button", onclick: () => report(reason) }, words)),
       state === "invited" && h("p", { className: "quiet small" }, t("打开后，这条链接只在这个浏览器有效。电脑主人和管理员能看到你的名字、打开了哪些页面和时间。", "After that, the link works only in this browser. The computer's owner and the operator can see your name, which pages you open and when.")),
       ["sign-in", "refused", "unverified", "failed"].includes(state) && h("button", { type: "button", className: "main", onclick: () => Pillars.visitorLogin(state !== "sign-in") }, state === "sign-in" ? t("登录", "Sign in") : t("重新登录", "Sign in again")),
       backup && ["sign-in", "refused", "unverified", "failed"].includes(state) && h("button", { type: "button", onclick: () => Pillars.visitorLogin(state !== "sign-in", true) }, t("用备用方式登录", "Use the backup sign-in")),
@@ -39,6 +43,9 @@ Pillars.visitor = (root, { secret, enter, because }) => {
   };
   const agree = async () => {
     try { await call("/.pillars/seen", {}); enter(); } catch { show({ ...shown, trouble: true }); }
+  };
+  const report = async (reason) => {
+    try { show(await call("/.pillars/report", { reason })); } catch { show({ ...shown, trouble: true }); }
   };
   const check = async () => {
     clearTimeout(timer);
@@ -52,7 +59,7 @@ Pillars.visitor = (root, { secret, enter, because }) => {
     } catch { show({ state: "unknown" }); }
     if (!secret && !["closed", "sign-in", "notice"].includes(shown.state)) timer = setTimeout(check, 4000);
   };
-  if (because === "connect-failed") show({ state: because });
+  if (["connect-failed", "report"].includes(because)) show({ state: because });
   else if (["refused", "unverified", "failed"].includes(because)) {
     show({ state: because });
     Pillars.visitorState().then(({ backup }) => backup && show({ state: because, backup })).catch(() => {});

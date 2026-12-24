@@ -176,6 +176,8 @@ among-node unpublish web
 - It ends by itself, after 7 days at most. Personal links keep working after that.
 - A browser first shows a notice that the page runs on somebody's own computer, once a day
   for each page. Programs that do not ask for HTML get the answer directly.
+- Anyone can report the page from that notice, or later at `/.pillars/report` on its address.
+  The report appears in the console's activity and in notifications; it does not close the page.
 - The page gets no `X-Pillars-Visitor` header for these visitors. Whatever the page can do,
   anyone can do, so add a login of your own if it changes something.
 - At most 50 requests by unnamed visitors run at the same time per page. Traffic is not

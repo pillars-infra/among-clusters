@@ -157,6 +157,7 @@ Pillars.console = (root) => {
       "network-disallowed": [`${who} 不再允许 ${node} 查看云端网络状态`, `${who} stopped ${node} seeing the state of the network`],
       "public-allowed": [`${who} 允许 ${node} 公开网页`, `${who} let ${node} open pages to everyone`],
       "public-disallowed": [`${who} 不再允许 ${node} 公开网页`, `${who} no longer lets ${node} open pages to everyone`],
+      "page-reported": [`有人举报了 ${node} 公开的 ${share}（${{ deceives: "假冒或骗取信息", illegal: "违法内容" }[detail] || "其他问题"}）`, `Someone reported ${node}'s public page ${share} (${{ deceives: "deceives people", illegal: "illegal content" }[detail] || "something else"})`],
       "page-public": [`${node} 把 ${share} 公开给所有人，到 ${clock(detail)}`, `${node} opened ${share} to everyone until ${clock(detail)}`],
       "page-private": [`${node} 不再公开 ${share}`, `${node} closed ${share} to everyone else`],
       visit: !who ? [`有人开始看公开的 ${share}`, `Someone started viewing the public ${share}`] : [`${who} 开始看 ${share}`, `${who} started viewing ${share}`],
