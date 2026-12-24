@@ -19,6 +19,69 @@ struct Answer: Decodable {
     var state: State?, services: [Service]?, link: String?, error: String?
 }
 
+/// The Pillars logo as lines for the menu bar: a ring around three pillars. The
+/// ring tells how the connection is, and a star lights up while someone is viewing.
+enum Mark: String, CaseIterable {
+    case connected, watching, connecting, off, new, problem
+
+    func image(_ title: String, side: CGFloat = 18) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
+            NSGraphicsContext.current?.cgContext.scaleBy(x: side / 18, y: side / 18)
+            draw()
+            return true
+        }
+        image.isTemplate = true // macOS colors it for light and dark menu bars
+        image.accessibilityDescription = title
+        return image
+    }
+
+    private func draw() {
+        NSColor.black.withAlphaComponent(self == .off ? 0.5 : 1).set()
+        line(1.7, [(5.9, 12.7), (5.9, 7.5), (7.4, 5.3)])
+        line(1.7, [(9.2, 12.7), (9.2, 8.2)])
+        line(1.7, [(12.3, 12.7), (12.3, 10.2)])
+        let ring = NSBezierPath()
+        ring.lineWidth = 1.35
+        ring.lineCapStyle = .round
+        switch self {
+        case .watching, .new, .problem: // open where the sign goes
+            ring.appendArc(withCenter: NSPoint(x: 9, y: 9), radius: 7.4, startAngle: -7, endAngle: -77.5)
+        default:
+            ring.appendOval(in: NSRect(x: 1.6, y: 1.6, width: 14.8, height: 14.8))
+        }
+        if self == .connecting { ring.setLineDash([1.9, 2.75], count: 2, phase: 0) }
+        ring.stroke()
+        switch self {
+        case .watching:
+            let star = NSBezierPath()
+            for point in 0..<8 {
+                let angle = CGFloat(point) * .pi / 4, reach: CGFloat = point.isMultiple(of: 2) ? 3.5 : 1.19
+                let place = NSPoint(x: 14.3 + reach * sin(angle), y: 3.8 - reach * cos(angle))
+                point == 0 ? star.move(to: place) : star.line(to: place)
+            }
+            star.close()
+            star.fill()
+        case .new:
+            line(1.5, [(14.3, 1.6), (14.3, 5.6)])
+            line(1.5, [(12.3, 3.6), (16.3, 3.6)])
+        case .problem:
+            line(1.7, [(14.3, 1.3), (14.3, 3.9)])
+            line(1.7, [(14.3, 6.3), (14.3, 6.32)])
+        default: break
+        }
+    }
+
+    private func line(_ width: CGFloat, _ points: [(CGFloat, CGFloat)]) {
+        let path = NSBezierPath()
+        path.lineWidth = width
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: NSPoint(x: points[0].0, y: points[0].1))
+        points.dropFirst().forEach { path.line(to: NSPoint(x: $0.0, y: $0.1)) }
+        path.stroke()
+    }
+}
+
 /// The bundled among-node. Each request is one line of JSON, and so is each answer.
 final class Program {
     private let process = Process(), input = Pipe(), output = Pipe()
@@ -186,10 +249,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) { draw() }
 
     private func draw() {
-        let (symbol, title) = summary()
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        image?.isTemplate = true
-        item.button?.image = image
+        let (mark, title) = summary()
+        item.button?.image = mark.image(title)
         item.button?.toolTip = "Pillars: " + title
         menu.removeAllItems()
         contents(title).forEach(menu.addItem)
@@ -197,19 +258,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var people: [Answer.State.Person] { (state?.status.shares ?? []).flatMap { $0.people ?? [] } }
 
-    private func summary() -> (String, String) {
-        if stopped { return ("exclamationmark.triangle", t("分享程序停止了，没有分享任何东西", "The sharing program stopped. Nothing is shared")) }
-        guard let state else { return ("ellipsis.circle", t("正在启动…", "Starting…")) }
-        if !state.joined { return ("link", t("还没有接入网络", "Not joined yet")) }
+    private func summary() -> (Mark, String) {
+        if stopped { return (.problem, t("分享程序停止了，没有分享任何东西", "The sharing program stopped. Nothing is shared")) }
+        guard let state else { return (.connecting, t("正在启动…", "Starting…")) }
+        if !state.joined { return (.new, t("还没有接入网络", "Not joined yet")) }
         let watching = people.filter(\.watching).count
         switch state.status.state {
         case "connected":
-            if watching > 0 { return ("eye.fill", t("\(watching) 人正在看", "\(watching) viewing now")) }
-            if state.shares.isEmpty { return ("link", t("已连接，没有分享任何东西", "Connected. Nothing is shared")) }
-            return ("link.circle.fill", t("已连接，现在没有人在看", "Connected. Nobody is viewing"))
-        case "connecting": return ("ellipsis.circle", t("正在连接…", "Connecting…"))
-        case "removed": return ("exclamationmark.triangle", t("管理员移除了这台电脑", "The operator removed this computer"))
-        default: return ("pause.circle", t("已断开，没有分享任何东西", "Disconnected. Nothing is shared"))
+            if watching > 0 { return (.watching, t("\(watching) 人正在看", "\(watching) viewing now")) }
+            if state.shares.isEmpty { return (.connected, t("已连接，没有分享任何东西", "Connected. Nothing is shared")) }
+            return (.connected, t("已连接，现在没有人在看", "Connected. Nobody is viewing"))
+        case "connecting": return (.connecting, t("正在连接…", "Connecting…"))
+        case "removed": return (.problem, t("管理员移除了这台电脑", "The operator removed this computer"))
+        default: return (.off, t("已断开，没有分享任何东西", "Disconnected. Nothing is shared"))
         }
     }
 
@@ -339,8 +400,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Check
 
-    /// With PILLARS_CHECK set the app prints its menu and ends.
+    /// With PILLARS_CHECK set the app prints its menu and ends. If that names a folder,
+    /// it also saves the menu bar icons there, to look at them.
     private func check() {
+        let folder = ProcessInfo.processInfo.environment["PILLARS_CHECK"] ?? ""
+        if folder.hasPrefix("/") {
+            for mark in Mark.allCases {
+                guard let data = mark.image("", side: 144).tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else { exit(1) }
+                do { try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder + "/\(mark.rawValue).png")) } catch { exit(1) }
+            }
+        }
         func show(_ menu: NSMenu, _ indent: String) {
             for item in menu.items where !item.isSeparatorItem {
                 print(indent + (item.isEnabled ? "" : "- ") + item.title)

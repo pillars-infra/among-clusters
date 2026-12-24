@@ -105,7 +105,7 @@ Limits of this first version:
 Dock icon. Its menu [signs in](#connect-a-computer-by-signing-in) through your browser
 or joins with an invitation code you copied, lists the services
 running on this Mac so you can share one, shows who is viewing, and stops, disconnects
-or leaves. The icon becomes an eye while someone is viewing.
+or leaves. A star lights up in its icon while someone is viewing.
 
 Quitting stops sharing, and so does a crash, because the bundled `among-node app` ends
 when the app does. The app opens no port. It uses the same identity and shares as the

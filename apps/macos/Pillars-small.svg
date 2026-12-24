@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1030"/><stop offset="1" stop-color="#1b2f78"/></linearGradient>
+<linearGradient id="sky" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#16225c"/><stop offset=".55" stop-color="#2463c4"/><stop offset="1" stop-color="#55c7ee"/></linearGradient>
+<linearGradient id="ring" x1="0" y1=".2" x2="1" y2=".7"><stop offset="0" stop-color="#46b4f5"/><stop offset=".5" stop-color="#8b6fe0"/><stop offset="1" stop-color="#ffb066"/></linearGradient>
+<linearGradient id="rock" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#241334"/><stop offset="1" stop-color="#4a1f3c"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#ff8a4a"/></linearGradient>
+<clipPath id="c"><circle cx="230" cy="230" r="206"/></clipPath>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+<g transform="translate(512 512) scale(1.78) translate(-230 -230)">
+<g clip-path="url(#c)"><rect width="460" height="460" fill="url(#sky)"/>
+
+<path d="M118 470 L128 330 L140 262 L136 176 L122 150 L136 128 L172 110 L198 80 L216 104 L206 140 L196 168 L200 236 L214 300 L236 470 Z M214 470 L226 330 L236 262 L238 222 L228 208 L236 190 L256 178 L276 190 L284 208 L274 224 L276 268 L286 330 L304 470 Z M288 470 L304 372 L312 322 L312 290 L304 276 L314 260 L330 252 L346 262 L352 278 L343 292 L345 324 L356 374 L380 470 Z M0 470 L0 372 L52 352 L96 366 L140 340 L196 372 L244 350 L292 382 L336 366 L392 388 L470 372 L470 470 Z" fill="none" stroke="url(#rim)" stroke-width="34" stroke-linejoin="round"/>
+<path d="M118 470 L128 330 L140 262 L136 176 L122 150 L136 128 L172 110 L198 80 L216 104 L206 140 L196 168 L200 236 L214 300 L236 470 Z M214 470 L226 330 L236 262 L238 222 L228 208 L236 190 L256 178 L276 190 L284 208 L274 224 L276 268 L286 330 L304 470 Z M288 470 L304 372 L312 322 L312 290 L304 276 L314 260 L330 252 L346 262 L352 278 L343 292 L345 324 L356 374 L380 470 Z M0 470 L0 372 L52 352 L96 366 L140 340 L196 372 L244 350 L292 382 L336 366 L392 388 L470 372 L470 470 Z" fill="url(#rock)"/></g>
+<circle cx="230" cy="230" r="206" fill="none" stroke="url(#ring)" stroke-width="28"/>
+<path d="M338.0 64.0 L353.4 112.6 L402.0 128.0 L353.4 143.4 L338.0 192.0 L322.6 143.4 L274.0 128.0 L322.6 112.6Z" fill="#ffe9a3"/>
+</g></svg>
