@@ -47,12 +47,13 @@ codesign --verify --deep --strict "$app"
 
 # A private folder, so the check never sees this Mac's own identity or shares.
 mkdir "$work/check"
-AMONG_NODE_HOME="$work/check/home" PILLARS_CHECK=1 "$app/Contents/MacOS/Pillars" >"$work/check/said" &
+AMONG_NODE_HOME="$work/check/home" PILLARS_CHECK="$work/check" "$app/Contents/MacOS/Pillars" >"$work/check/said" &
 check=$!
 for _ in $(seq 60); do kill -0 $check 2>/dev/null || break; sleep 0.5; done
 kill $check 2>/dev/null && { echo "The app did not finish its check"; exit 1; }
 wait $check || { cat "$work/check/said"; exit 1; }
 cat "$work/check/said"
+[ "$(ls "$work"/check/*.png | wc -l)" -eq 6 ] || { echo "The menu bar icons were not drawn"; exit 1; }
 grep -q "Sign in\|用账户登录" "$work/check/said" || { echo "The menu does not offer to sign in"; exit 1; }
 if pgrep -f "$app/Contents/MacOS/among-node" >/dev/null; then echo "The program outlived the app"; exit 1; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
