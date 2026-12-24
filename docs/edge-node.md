@@ -182,21 +182,33 @@ among-node unpublish web
   limited otherwise.
 - `allow-public` also lets the owner of an invited computer make personal links.
 
-## Look at your own clusters
+## See the state of the network
 
-If `kubectl` works on this computer, `among-node clusters` names the clusters in your
-kubeconfig and `among-node cluster NAME` reads one. *My clusters* in the Mac app shows the
-same. It covers three products where they are installed:
+A computer can see how the network it joined is doing, with the identity it already has: no
+`kubectl`, no cluster credentials. Use *Cloud network* in the Mac app or `among-node network`.
 
 | Part | Product | Shows |
 | --- | --- | --- |
 | Network check | Advanced Fabric | Which nodes and services have fresh path evidence. The same objects are behind `fabricctl` |
-| Cluster trust | AmongClusters | Whom the cluster trusts, whether both owners confirmed it and whether the two are connected |
+| Cluster trust | AmongClusters | Whom the network trusts, whether both owners confirmed it and whether the two are connected |
 | Public entrances | PublicEdge | Each entrance, and how many services answer there |
 
-Missing, old or unreadable evidence is shown as unknown, never as healthy. It only reads,
-with your own permissions, when you ask. Nothing about your clusters is sent to the network
-this computer joined. To change trust, use `amongctl`, which previews first.
+Missing, old or unreadable evidence is shown as unknown, never as healthy. It only reads. To
+change trust, use `amongctl`, which previews first.
+
+Anyone can connect a computer where sign-in is open, so no computer sees this until the
+operator chooses it:
+
+```sh
+kubectl apply -f deploy/edge-node/network-view.yaml   # once; its first lines say what to fill in
+node-relay allow-network --node alice-laptop
+node-relay disallow-network --node alice-laptop
+```
+
+The relay faces the internet and gets no access to the cluster. A second pod without any open
+port runs `node-relay watch`. It may read only the four resources above and writes a summary
+into one ConfigMap every minute, which the relay reads as a file (`--network-file`). A summary
+older than 5 minutes is not shown.
 
 ## Sign-in with a company account
 

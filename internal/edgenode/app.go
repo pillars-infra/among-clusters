@@ -31,14 +31,12 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 		var request struct {
 			Do string `json:"do"`
 			PanelInput
-			Context string `json:"context"` // a cluster in the owner's kubeconfig
 		}
 		var answer struct {
 			State    *PanelState  `json:"state,omitempty"`
 			Services []Service    `json:"services,omitempty"`
 			Link     string       `json:"link,omitempty"`
-			Clusters []string     `json:"clusters,omitempty"`
-			Cluster  *ClusterView `json:"cluster,omitempty"`
+			Network  *NetworkView `json:"network,omitempty"`
 			Error    string       `json:"error,omitempty"`
 		}
 		err := json.Unmarshal(lines.Bytes(), &request)
@@ -56,16 +54,13 @@ func ServeApp(ctx context.Context, node *Node, in io.Reader, out io.Writer) erro
 			link, err = p.node.Link(limited, request.Name)
 			done()
 			answer.Link = link.Link
-		} else if request.Do == "clusters" {
-			// Without kubectl there is nothing to show, which is not a problem.
-			if answer.Clusters, err = ClusterContexts(ctx); errors.Is(err, ErrNoKubectl) {
-				err = nil
+		} else if request.Do == "network" {
+			var view NetworkView
+			limited, done := context.WithTimeout(ctx, time.Minute)
+			if view, err = p.node.Network(limited); err == nil {
+				answer.Network = &view
 			}
-		} else if request.Do == "cluster" {
-			var view ClusterView
-			if view, err = LookAtCluster(ctx, request.Context); err == nil {
-				answer.Cluster = &view
-			}
+			done()
 		} else if request.Do == "publish" {
 			var public PublicStatus
 			limited, done := context.WithTimeout(ctx, time.Minute)

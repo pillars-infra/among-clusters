@@ -60,6 +60,12 @@ func (r *Relay) operate(actor, action string, in AdminRequest) (any, error) {
 			r.record(byOperator, actor, map[bool]string{true: "public-allowed", false: "public-disallowed"}[action == "allow-public"], in.Node, "", "")
 		}
 		return done, err
+	case "allow-network", "disallow-network":
+		err := r.store.allowNetwork(in.Node, action == "allow-network")
+		if err == nil {
+			r.record(byOperator, actor, map[bool]string{true: "network-allowed", false: "network-disallowed"}[action == "allow-network"], in.Node, "", "")
+		}
+		return done, err
 	case "pause", "resume":
 		err := r.SetPaused(action == "pause")
 		r.record(byOperator, actor, action+"d", "", "", "")
@@ -115,7 +121,7 @@ func (r *Relay) ConsoleHandler() http.Handler {
 			return r.visits.requests(grantKey(in.Node, in.Share)), nil
 		},
 	}
-	for _, name := range []string{"activity", "invite", "approve", "withdraw", "revoke", "block-account", "unblock-account", "allow-public", "disallow-public", "pause", "resume", "invite-visitor", "relink-visitor", "remove-visitor"} {
+	for _, name := range []string{"activity", "invite", "approve", "withdraw", "revoke", "block-account", "unblock-account", "allow-public", "disallow-public", "allow-network", "disallow-network", "pause", "resume", "invite-visitor", "relink-visitor", "remove-visitor"} {
 		actions[name] = func(who string, request *http.Request, w http.ResponseWriter) (any, error) {
 			var in AdminRequest
 			if !readBody(w, request, &in) {
