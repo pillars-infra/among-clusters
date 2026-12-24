@@ -21,7 +21,7 @@ const (
 	edgeResource   = "/apis/networking.re8ch.com/v1/publicedges"
 )
 
-// fakeCluster serves lists by path. "403" and "404" answer with that code.
+// fakeCluster serves lists by path, all in a version that is not the preferred one. "403" and "404" answer with that code.
 func fakeCluster(t *testing.T, lists map[string]string) *Watcher {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer secret" {
@@ -34,7 +34,7 @@ func fakeCluster(t *testing.T, lists map[string]string) *Watcher {
 			return
 		}
 		if group := strings.TrimPrefix(request.URL.Path, "/apis/"); !strings.Contains(group, "/") {
-			_, _ = io.WriteString(w, `{"preferredVersion":{"groupVersion":"`+group+`/v1"}}`)
+			_, _ = io.WriteString(w, `{"preferredVersion":{"groupVersion":"`+group+`/v2"},"versions":[{"groupVersion":"`+group+`/v2"},{"groupVersion":"`+group+`/v1"}]}`)
 			return
 		}
 		switch body := lists[request.URL.Path]; body {

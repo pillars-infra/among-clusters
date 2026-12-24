@@ -224,13 +224,23 @@ type clusterObject struct {
 	}
 }
 
-// list asks for the version the cluster prefers, so that a product can move on.
+// list looks in every version of the product's API, the preferred one first,
+// because a version need not serve every resource.
 func (w *Watcher) list(ctx context.Context, group, resource string) ([]clusterObject, string) {
-	var about struct{ PreferredVersion struct{ GroupVersion string } }
+	type version struct{ GroupVersion string }
+	var about struct {
+		PreferredVersion version
+		Versions         []version
+	}
 	var answer struct{ Items []clusterObject }
 	code, err := w.call(ctx, http.MethodGet, "/apis/"+group, nil, &about)
 	if err == nil && code == http.StatusOK {
-		code, err = w.call(ctx, http.MethodGet, "/apis/"+about.PreferredVersion.GroupVersion+"/"+resource, nil, &answer)
+		code = http.StatusNotFound
+		for _, version := range append([]version{about.PreferredVersion}, about.Versions...) {
+			if code, err = w.call(ctx, http.MethodGet, "/apis/"+version.GroupVersion+"/"+resource, nil, &answer); err != nil || code != http.StatusNotFound {
+				break
+			}
+		}
 	}
 	switch {
 	case err != nil:
