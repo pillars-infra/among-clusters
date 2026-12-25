@@ -141,6 +141,39 @@ The script opens the finished app once with an empty private folder and prints i
 downloaded copy. For others, set `SIGN_IDENTITY` to a Developer ID certificate and
 `NOTARY_PROFILE` to credentials saved with `xcrun notarytool store-credentials`.
 
+## The Windows app
+
+Pillars for Windows is an icon in the notification area with the same menu as on a Mac,
+and no window. Windows may keep the icon behind the arrow next to the clock; opening
+Pillars again also shows the menu. The colored logo carries a sign: a star while someone
+is viewing, a plus before the computer has joined, an exclamation mark for a problem, and
+no color when disconnected.
+
+`Pillars-VERSION-setup.exe` installs for the current user without administrator rights.
+It needs 64-bit Windows 10 or later, and also runs on Windows on Arm. It is not signed
+yet, so Windows warns before it opens a downloaded copy.
+
+The connection runs inside the program, so nothing stays shared when it ends. The menu
+is `internal/desktop`, which knows nothing about Windows; `cmd/pillars` shows it. Build
+it on Linux or a Mac with Go and NSIS:
+
+```sh
+scripts/windows-app.sh 0.1.0 dist
+```
+
+## Release every platform
+
+```sh
+scripts/release.py 0.1.0-alpha.7 --dry-run       # the changes and the plan
+scripts/release.py 0.1.0-alpha.7                 # everything
+scripts/release.py 0.1.0-alpha.7 --only windows  # one platform
+```
+
+The command tests and builds main on GitHub, builds, signs and notarizes the Mac app on
+the Mac it runs on, and then moves the downloads on pilrs.org. It never uses a hosted Mac:
+started elsewhere, it releases the rest and says what is left. Run it again to go on after
+a failure or to add the Mac app. The list `PLATFORMS` in it is where another platform goes.
+
 ## Connect a computer by signing in
 
 `among-node login`, *Sign in* in the Mac app, or the panel opens the browser instead of
