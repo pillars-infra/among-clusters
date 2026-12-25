@@ -158,6 +158,7 @@ type attempt struct {
 	State, Nonce, Verifier string
 	Backup                 bool            // which provider was asked
 	Connect                *connectRequest `json:",omitempty"` // set when a computer asked, not a page
+	Device                 string          `json:",omitempty"` // the code of a computer without a screen
 }
 
 func (a attempt) matches(state string) bool {
@@ -229,14 +230,24 @@ func (r *Relay) serveLoginStart(w http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// beginLogin sends the browser to a provider. The state is who asked and a fresh
-// random part. It writes nothing if the provider does not answer.
+// beginLogin sends the browser to a provider. It writes nothing if the provider
+// does not answer.
 func (r *Relay) beginLogin(w http.ResponseWriter, who string, started attempt, query url.Values) bool {
+	address, ok := r.loginAddress(w, who, started, query)
+	if ok {
+		gateRedirect(w, address)
+	}
+	return ok
+}
+
+// loginAddress prepares a sign-in and sets its cookie. The state is who asked and
+// a fresh random part.
+func (r *Relay) loginAddress(w http.ResponseWriter, who string, started attempt, query url.Values) (string, bool) {
 	login, backup := r.chooseLogin(query.Has("backup"))
 	_, config, err := login.discover()
 	if err != nil {
 		r.config.Log.Error("the login provider does not answer", "error", err)
-		return false
+		return "", false
 	}
 	random, _ := newSecret()
 	nonce, _ := newSecret()
@@ -249,8 +260,7 @@ func (r *Relay) beginLogin(w http.ResponseWriter, who string, started attempt, q
 	if query.Has("switch") {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
-	gateRedirect(w, config.AuthCodeURL(state, options...))
-	return true
+	return config.AuthCodeURL(state, options...), true
 }
 
 // serveLoginCallback only passes the answer on. The page it goes to is served by

@@ -118,29 +118,104 @@ func (n *Node) SignIn(ctx context.Context, network string, open func(string) err
 func (n *Node) finishSignIn(ctx context.Context, network string, query url.Values, verifier string) (string, string, error) {
 	switch {
 	case query.Get("error") == loginUnchecked:
-		return "", "", errors.New("the email address of this account is not verified; verify it, then sign in again")
+		return "", "", errUnverified
 	case query.Get("code") == "":
 		return "", "", errors.New("the sign-in did not finish; try again")
 	}
-	raw, _ := json.Marshal(map[string]string{"code": query.Get("code"), "verifier": verifier})
-	limited, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(limited, http.MethodPost, network+gatePrefix+"connect", bytes.NewReader(raw))
+	answer, _, err := n.askNetwork(ctx, network, "connect", map[string]string{"code": query.Get("code"), "verifier": verifier})
 	if err != nil {
 		return "", "", err
+	}
+	return n.useInvitation(ctx, answer)
+}
+
+// networkAnswer is what the network says to a program that is signing in.
+type networkAnswer struct {
+	Invitation, Account, Error string
+	Code, Page                 string // for a sign-in on another device
+	Seconds                    int
+	Waiting                    bool
+}
+
+var errUnreachable = errors.New("cannot reach the network")
+
+func (n *Node) askNetwork(ctx context.Context, network, path string, question any) (answer networkAnswer, status int, err error) {
+	raw, _ := json.Marshal(question)
+	limited, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(limited, http.MethodPost, network+gatePrefix+path, bytes.NewReader(raw))
+	if err != nil {
+		return answer, 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := n.web.Do(request)
 	if err != nil {
-		return "", "", fmt.Errorf("cannot reach the network: %w", err)
+		return answer, 0, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	defer response.Body.Close()
-	var answer struct{ Invitation, Account, Error string }
 	if err = json.NewDecoder(io.LimitReader(response.Body, maxMessage)).Decode(&answer); err != nil {
+		return answer, response.StatusCode, errors.New("the network gave an unreadable answer; try again later")
+	}
+	if response.StatusCode != http.StatusOK {
+		return answer, response.StatusCode, errors.New(clipLine(answer.Error))
+	}
+	return answer, response.StatusCode, nil
+}
+
+// DeviceCode is what a person enters in a browser on any device.
+type DeviceCode struct {
+	Code, Page string
+	Lasts      time.Duration
+}
+
+// SignInElsewhere connects a computer that has no browser of its own: show
+// receives a code and the address where its owner enters it.
+func (n *Node) SignInElsewhere(ctx context.Context, network string, show func(DeviceCode)) (node, account string, err error) {
+	if network, err = networkAddress(network); err != nil {
+		return "", "", err
+	}
+	if existing, joinedErr := n.membership(); joinedErr == nil {
+		return "", "", fmt.Errorf("this computer already joined as %q; run leave first", existing.Node)
+	}
+	verifier, challenge := deviceVerifier()
+	started, status, err := n.askNetwork(ctx, network, "device", map[string]string{"challenge": challenge, "system": runtime.GOOS})
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+		return "", "", errors.New("this network does not offer codes yet; run among-node login on a computer with a browser")
+	}
+	if err != nil {
+		return "", "", err
+	}
+	// Shown in a terminal, so nothing but a code and the network's own address gets there.
+	code, lasts := cleanDeviceCode(started.Code), time.Duration(started.Seconds)*time.Second
+	if len(code) != deviceCodeSize || started.Page != network || lasts <= 0 || lasts > time.Hour {
 		return "", "", errors.New("the network gave an unreadable answer; try again later")
 	}
+	show(DeviceCode{Code: code[:4] + "-" + code[4:], Page: network, Lasts: lasts})
+	ctx, cancel := context.WithTimeout(ctx, lasts)
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", "", errDeviceGone
+			}
+			return "", "", ErrSignInCancelled
+		case <-time.After(n.devicePoll):
+		}
+		answer, _, askErr := n.askNetwork(ctx, network, "device/poll", map[string]string{"code": code, "verifier": verifier})
+		switch {
+		case errors.Is(askErr, errUnreachable): // the owner is still busy, so a short outage does no harm
+		case askErr != nil:
+			return "", "", askErr
+		case !answer.Waiting:
+			return n.useInvitation(ctx, answer)
+		}
+	}
+}
+
+func (n *Node) useInvitation(ctx context.Context, answer networkAnswer) (string, string, error) {
 	if answer.Invitation == "" {
-		return "", "", errors.New(clipLine(answer.Error))
+		return "", "", errors.New("the network gave an unreadable answer; try again later")
 	}
 	node, err := n.Join(ctx, answer.Invitation)
 	if err != nil {

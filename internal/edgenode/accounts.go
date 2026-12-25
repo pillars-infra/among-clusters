@@ -44,6 +44,7 @@ var (
 	errAccountLimit   = errors.New("this account already has as many computers as it may connect; leave the network on one of them first")
 	errAccountBlocked = errors.New("this account may not connect computers")
 	errAccountFull    = errors.New("no more computers can be connected right now; try again later")
+	errUnverified     = errors.New("the email address of this account is not verified; verify it, then sign in again")
 	errAccountsOnly   = errors.New("only a computer connected with an account can do this; ask the network operator")
 
 	connectChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -93,7 +94,7 @@ func (c *connectRequest) answer(w http.ResponseWriter, name, value string) {
 func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
 	started := r.takeAttempt(w, request)
-	if started.Connect == nil || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
+	if (started.Connect == nil && started.Device == "") || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
 		return
 	}
@@ -102,10 +103,24 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 		login = r.backupLogin
 	}
 	if query.Get("code") == "" || login == nil { // for example, the person pressed cancel
+		if started.Device != "" {
+			servePageState(w, http.StatusOK, "device.html", loginFailed)
+			return
+		}
 		started.Connect.answer(w, "error", loginFailed)
 		return
 	}
 	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
+	if started.Device != "" {
+		state := loginFailed
+		if err != nil {
+			r.config.Log.Warn("an account sign-in failed", "error", err)
+		} else {
+			state = r.finishDevice(started.Device, email, verified)
+		}
+		servePageState(w, http.StatusOK, "device.html", state)
+		return
+	}
 	switch {
 	case err != nil:
 		r.config.Log.Warn("an account sign-in failed", "error", err)
@@ -147,7 +162,11 @@ func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
 		replyError(w, http.StatusForbidden, errors.New("the sign-in expired; try again"))
 		return
 	}
-	invite, err := r.inviteAccount(granted.account, granted.system)
+	r.replyInvitation(w, granted.account, granted.system)
+}
+
+func (r *Relay) replyInvitation(w http.ResponseWriter, account, system string) {
+	invite, err := r.inviteAccount(account, system)
 	if err != nil {
 		r.config.Log.Warn("an account cannot connect a computer", "error", err)
 		if !errors.Is(err, errAccountLimit) && !errors.Is(err, errAccountBlocked) && !errors.Is(err, errAccountFull) {
@@ -156,7 +175,7 @@ func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
 		replyError(w, http.StatusForbidden, err)
 		return
 	}
-	reply(w, http.StatusOK, map[string]string{"invitation": invite.Code, "account": granted.account})
+	reply(w, http.StatusOK, map[string]string{"invitation": invite.Code, "account": account})
 }
 
 // inviteAccount names the computer itself: the name is part of public page

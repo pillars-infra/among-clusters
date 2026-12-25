@@ -20,7 +20,8 @@ language and in everyday words; explain the effect before the mechanism.
   use it only if the user explicitly agrees to that exact risk.
 - Services on a developer's machine often have no login. Say so when it applies.
 - Never print or upload the files in the `among-node` settings folder.
-- Do not use administrator rights, change the firewall, or set up automatic start.
+- Do not use administrator rights, change the firewall, or set up automatic start
+  unless the user asks for it (then `among-node service on`, on Linux and macOS).
 
 ## 1. Check where you are
 
@@ -48,7 +49,9 @@ Call it by its full path if that folder is not on the PATH.
 1. Ask who sent the invitation code and whether the user expected it.
 2. Run `among-node join CODE`. A code works once and only for a limited time.
    Without a code, `among-node login` (after version 0.1.0-alpha.2) opens the browser
-   for the user to sign in to the public network. Never type their password.
+   for the user to sign in to the public network. Never type their password. Where no
+   browser can open, newer versions show a code: give it to the user with the address, to
+   enter on their phone, and keep the command running until it ends.
 3. Start `among-node up` as a background process and keep it running.
 4. Run `among-node status` until `status.state` is `connected`.
 

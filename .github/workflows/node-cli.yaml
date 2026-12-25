@@ -1,0 +1,21 @@
+name: node-cli
+on:
+  pull_request:
+    paths: [cmd/node/**, internal/edgenode/**, scripts/install-node.sh, scripts/test-install-node.sh, scripts/test-node-service.sh, .github/workflows/node-cli.yaml]
+permissions:
+  contents: read
+jobs:
+  # A real systemd is needed, so this runs on the machine itself.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25.x", cache: true}
+      - run: shellcheck scripts/install-node.sh scripts/test-install-node.sh scripts/test-node-service.sh
+      - run: go test ./cmd/node
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/" ./cmd/node ./cmd/node-relay
+      - run: scripts/test-install-node.sh "$RUNNER_TEMP/node"
+      - run: scripts/test-node-service.sh "$RUNNER_TEMP/node" "$RUNNER_TEMP/node-relay"

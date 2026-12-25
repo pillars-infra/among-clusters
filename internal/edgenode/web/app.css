@@ -128,3 +128,5 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .center h1 { font-size: clamp(28px, 6vw, 42px); }
 .center .corner { position: absolute; top: 12px; right: 12px; }
 .toast { position: fixed; inset: auto 16px 20px; margin: auto; width: fit-content; max-width: 480px; padding: 12px 18px; border-radius: 10px; background: var(--ink); color: var(--ground); z-index: 5; }
+.device-code { font: 600 1.6rem/1.4 ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; text-align: center; }
+input.device-code { width: 100%; margin-bottom: 1rem; }

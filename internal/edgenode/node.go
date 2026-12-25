@@ -56,15 +56,16 @@ type sharesFile struct {
 // Node is the owner's side: its private directory is the only source of what
 // may be reached on this computer, whatever the relay asks for.
 type Node struct {
-	directory string
-	Log       *slog.Logger
-	poll      time.Duration
-	heartbeat time.Duration
-	web       *http.Client
+	directory  string
+	Log        *slog.Logger
+	poll       time.Duration
+	devicePoll time.Duration
+	heartbeat  time.Duration
+	web        *http.Client
 }
 
 func OpenNode(directory string) *Node {
-	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, heartbeat: 10 * time.Second, web: &http.Client{}}
+	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, devicePoll: devicePoll, heartbeat: 10 * time.Second, web: &http.Client{}}
 }
 
 func DefaultNodeDirectory() (string, error) {
@@ -274,6 +275,17 @@ func (n *Node) Stop() error {
 	return writePrivate(n.file("stopped.json"), true)
 }
 
+// Stopped tells whether the owner disconnected this computer on purpose.
+func (n *Node) Stopped() bool { return n.stopped() }
+
+// Resume takes back an earlier Stop, for a process that starts later.
+func (n *Node) Resume() error {
+	if err := os.Remove(n.file("stopped.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (n *Node) stopped() bool {
 	_, err := os.Stat(n.file("stopped.json"))
 	return !errors.Is(err, os.ErrNotExist)
@@ -357,7 +369,7 @@ func (n *Node) Run(ctx context.Context) error {
 	if _, err := n.membership(); err != nil {
 		return err
 	}
-	if err := os.Remove(n.file("stopped.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := n.Resume(); err != nil {
 		return err
 	}
 	defer func() {
