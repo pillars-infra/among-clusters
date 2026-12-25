@@ -3,7 +3,7 @@
 set -eu
 program=$(realpath "$1") script=$(dirname "$(realpath "$0")")/install-node.sh
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-name=among-node-$(uname -s | tr 'A-Z' 'a-z')-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+name=among-node-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p "$work/files/node-v0.2.0" "$work/files/node-v0.1.0" "$work/home"
 for version in 0.1.0 0.2.0; do cp "$program" "$work/files/node-v$version/$name"; (cd "$work/files/node-v$version" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >SHA256SUMS); done
 printf '[{\n "tag_name": "v9.0.0"\n},{\n "tag_name": "node-v0.2.0"\n},{\n "tag_name": "node-v0.1.0"\n}]\n' >"$work/releases"
