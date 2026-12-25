@@ -50,11 +50,14 @@ main() {
   fi
   name=among-node-$os-$arch
   say "正在下载 $name $version…" "Downloading $name $version..."
-  get "$files/node-v$version/$name" "$work/among-node" && get "$files/node-v$version/SHA256SUMS" "$work/sums" ||
+  if ! get "$files/node-v$version/$name" "$work/among-node" || ! get "$files/node-v$version/SHA256SUMS" "$work/sums"; then
     fail "下载失败，请稍后再试。" "The download failed. Try again later."
+  fi
   want=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "$work/sums")
   have=$(sum "$work/among-node" | awk '{ print $1 }')
-  [ -n "$want" ] && [ "$want" = "$have" ] || fail "下载的文件核对不上，没有安装。" "The download does not match its checksum. Nothing was installed."
+  if [ -z "$want" ] || [ "$want" != "$have" ]; then
+    fail "下载的文件核对不上，没有安装。" "The download does not match its checksum. Nothing was installed."
+  fi
 
   if [ -n "${PILLARS_BIN:-}" ]; then
     folder=$PILLARS_BIN
