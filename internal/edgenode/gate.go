@@ -61,7 +61,7 @@ func (r *Relay) gateCookie() string {
 
 func (r *Relay) GateHandler() http.Handler {
 	mux := http.NewServeMux()
-	assets := assetHandler(gatePrefix+"assets/", "app.css", "common.js", "visitor.js", "device.js")
+	assets := assetHandler(gatePrefix+"assets/", "app.css", "common.js", "visitor.js", "device.js", "mine.js")
 	mux.Handle("GET "+gatePrefix+"assets/", assets)
 	mux.HandleFunc("GET "+gatePrefix+"enter", func(w http.ResponseWriter, _ *http.Request) {
 		servePage(w, http.StatusOK, "visitor.html")
@@ -80,13 +80,16 @@ func (r *Relay) GateHandler() http.Handler {
 	mux.HandleFunc("GET "+gatePrefix+"finish", r.serveLoginFinish)
 	mux.HandleFunc("GET "+gatePrefix+"connect", r.serveConnect)
 	mux.HandleFunc("POST "+gatePrefix+"connect", r.serveConnectCode)
-	mux.HandleFunc("GET "+gatePrefix+"device", func(w http.ResponseWriter, request *http.Request) {
-		if !r.accountsOpen(request) {
-			explain(w, request, http.StatusNotFound, "closed")
-			return
-		}
-		servePage(w, http.StatusOK, "device.html")
-	})
+	for address, page := range map[string]string{gatePrefix + "device": "device.html", minePage: "mine.html"} {
+		mux.HandleFunc("GET "+address, func(w http.ResponseWriter, request *http.Request) {
+			if !r.accountsOpen(request) {
+				explain(w, request, http.StatusNotFound, "closed")
+				return
+			}
+			servePage(w, http.StatusOK, page)
+		})
+	}
+	mux.HandleFunc("POST "+minePage+"/{action}", r.serveMine)
 	mux.HandleFunc("POST "+gatePrefix+"device", r.serveDeviceStart)
 	mux.HandleFunc("POST "+gatePrefix+"device/poll", r.serveDevicePoll)
 	mux.HandleFunc("POST "+gatePrefix+"device/look", r.serveDeviceLook)

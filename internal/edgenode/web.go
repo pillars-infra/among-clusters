@@ -138,10 +138,22 @@ func (s *signins) spend(w http.ResponseWriter, secret string, secure bool) bool 
 		return false
 	}
 	delete(s.links, key)
-	session, hash := newSecret()
-	s.sessions[string(hash)] = signin{item.name, s.now().Add(signinSessionLifetime)}
-	s.setCookie(w, session, int(signinSessionLifetime/time.Second), secure)
+	s.beginLocked(w, item.name, secure)
 	return true
+}
+
+// begin signs in somebody whose identity was checked in another way.
+func (s *signins) begin(w http.ResponseWriter, name string, secure bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked()
+	s.beginLocked(w, name, secure)
+}
+
+func (s *signins) beginLocked(w http.ResponseWriter, name string, secure bool) {
+	session, hash := newSecret()
+	s.sessions[string(hash)] = signin{name, s.now().Add(signinSessionLifetime)}
+	s.setCookie(w, session, int(signinSessionLifetime/time.Second), secure)
 }
 
 func (s *signins) setCookie(w http.ResponseWriter, value string, maxAge int, secure bool) {

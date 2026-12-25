@@ -159,6 +159,7 @@ type attempt struct {
 	Backup                 bool            // which provider was asked
 	Connect                *connectRequest `json:",omitempty"` // set when a computer asked, not a page
 	Device                 string          `json:",omitempty"` // the code of a computer without a screen
+	Mine                   bool            `json:",omitempty"` // an owner opens the list of their computers
 }
 
 func (a attempt) matches(state string) bool {

@@ -23,7 +23,8 @@
       asks && h("form", { onsubmit: (event) => { event.preventDefault(); code = field.value; step("look"); } }, field, h("button", { type: "submit", className: "main", disabled: busy }, t("继续", "Continue"))),
       state === "found" && h("p", { className: "device-code" }, code.toUpperCase()),
       state === "found" && h("button", { type: "button", className: "main", disabled: busy, onclick: () => step("login") }, t("是我的电脑，去登录", "It is mine, sign in")),
-      state === "found" && h("button", { type: "button", onclick: () => { state = "enter"; code = ""; draw(); } }, t("取消", "Cancel"))));
+      state === "found" && h("button", { type: "button", onclick: () => { state = "enter"; code = ""; draw(); } }, t("取消", "Cancel")),
+      !["found", "unknown"].includes(state) && h("a", { href: "/.pillars/mine" }, t("查看我的电脑", "See my computers"))));
     if (!busy) field?.focus?.();
   };
   const step = async (action) => {
