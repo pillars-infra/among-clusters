@@ -43,10 +43,14 @@ func TestFallbackCarriesEverythingWhenUDPIsBlocked(t *testing.T) {
 	node := n.join("alice")
 	n.run(node)
 	address := n.approved(node, "alice", echoServer(t))
-	view, err := node.View()
-	if err != nil || !isFallback(view.Status.Endpoint) {
-		t.Fatal(view.Status, err)
-	}
+	var view LocalView
+	var err error
+	// The test's short heartbeat makes a status look old after 0.6 s, which a
+	// slow disk can take to save the next one.
+	eventually(t, "a connection through the fallback", func() bool {
+		view, err = node.View()
+		return err == nil && isFallback(view.Status.Endpoint)
+	})
 	if err = echo(address, []byte(strings.Repeat("0123456789abcdef", 200_000))); err != nil {
 		t.Fatal(err)
 	}
