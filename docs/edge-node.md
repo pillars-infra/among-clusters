@@ -151,7 +151,7 @@ no color when disconnected.
 
 `Pillars-VERSION-setup.exe` installs for the current user without administrator rights.
 It needs 64-bit Windows 10 or later, and also runs on Windows on Arm. It is not signed
-yet, so Windows warns before it opens a downloaded copy.
+yet, and releases leave it out until it is.
 
 The connection runs inside the program, so nothing stays shared when it ends. The menu
 is `internal/desktop`, which knows nothing about Windows; `cmd/pillars` shows it. Build
@@ -166,7 +166,7 @@ scripts/windows-app.sh 0.1.0 dist
 ```sh
 scripts/release.py 0.1.0-alpha.7 --dry-run       # the changes and the plan
 scripts/release.py 0.1.0-alpha.7                 # everything
-scripts/release.py 0.1.0-alpha.7 --only windows  # one platform
+scripts/release.py 0.1.0-alpha.7 --only linux    # one platform
 ```
 
 The command tests and builds main on GitHub, builds, signs and notarizes the Mac app on

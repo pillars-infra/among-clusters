@@ -1,4 +1,4 @@
-import base64, contextlib, hashlib, io, json, pathlib, struct, sys, unittest
+import base64, contextlib, hashlib, io, json, pathlib, struct, sys, tempfile, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -20,10 +20,10 @@ def program(signature_size):
 class GitHub:
     """As much of GitHub and the site as one release needs."""
 
-    def __init__(self, conclusion="success"):
+    def __init__(self, conclusion="success", signed=True):
         self.conclusion, self.runs, self.release, self.writes, self.head = conclusion, [], None, [], "a" * 40
         self.files = {"scripts/pillars-mac.json": {"version": "1.0.0", "notarized": True}, "scripts/pillars-windows.json": {"version": "1.0.0", "architectures": ["x64"], "signed": True}}
-        self.branch, self.pull = None, None
+        self.branch, self.pull, self.signed = None, None, signed
 
     def add(self, name, content):
         self.release["assets"].append({"name": name, "state": "uploaded", "size": len(content), "digest": "sha256:" + hashlib.sha256(content).hexdigest(),
@@ -43,7 +43,8 @@ class GitHub:
             self.runs.append({"id": 7, "html_url": "run", "head_sha": self.head, "status": "completed", "conclusion": self.conclusion})
             if self.conclusion == "success":
                 self.release = {"html_url": "release", "upload_url": "https://up.example/1/assets{?name}", "assets": []}
-                self.add(f"Pillars-{V}-setup.exe", program(0))
+                if self.signed:
+                    self.add(f"Pillars-{V}-setup.exe", program(8))
                 self.add("among-node-linux-amd64", b"x")
             return None
         if path.endswith("per_page=20"):
@@ -111,7 +112,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(code, 0)
         mac, windows = github.files["scripts/pillars-mac.json"], github.files["scripts/pillars-windows.json"]
         self.assertEqual((mac["version"], mac["sha256"], mac["bytes"]), (V, hashlib.sha256(b"mac").hexdigest(), 3))
-        self.assertEqual((windows["version"], windows["file"], windows["signed"]), (V, f"Pillars-{V}-setup.exe", False))
+        self.assertEqual((windows["version"], windows["file"], windows["signed"]), (V, f"Pillars-{V}-setup.exe", True))
         # Again: there is nothing left to do.
         before = len(github.writes)
         self.assertEqual(self.run_release(github, system="Darwin")[0], 0)
@@ -132,6 +133,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(github.files["scripts/pillars-mac.json"]["version"], "1.0.0")
         self.assertNotIn(f"Pillars-{V}.zip", release.assets(github.release))
 
+    def test_an_unsigned_windows_app_is_left_out(self):
+        github = GitHub(signed=False)
+        for _ in range(2):
+            code, said = self.run_release(github, system="Darwin")
+            self.assertEqual(code, 0)
+            self.assertIn("Left out: windows", said)
+        self.assertEqual([github.files[f"scripts/pillars-{name}.json"]["version"] for name in ("mac", "windows")], [V, "1.0.0"])
+        with self.assertRaisesRegex(release.Stop, "made without it"):
+            self.run_release(github, "--only", "windows")
+
+    def test_only_unsigned_windows_apps_are_dropped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            for name, size in (("Pillars-1.0.0-setup.exe", 0), ("Pillars-2.0.0-setup.exe", 8), ("among-node-windows-amd64.exe", 0)):
+                (folder / name).write_bytes(program(size))
+            with contextlib.redirect_stdout(io.StringIO()):
+                release.main([V, "--drop-unsigned", str(folder)])
+            self.assertEqual(sorted(file.name for file in folder.iterdir()), ["Pillars-2.0.0-setup.exe", "among-node-windows-amd64.exe"])
+
     def test_a_failed_build_publishes_nothing(self):
         github = GitHub("failure")
         with self.assertRaisesRegex(release.Stop, "nothing was published"):
@@ -141,7 +161,7 @@ class ReleaseTest(unittest.TestCase):
     def test_a_damaged_download_is_refused(self):
         github = GitHub()
         self.run_release(github, "--no-site")
-        github.release["assets"][0]["content"] = program(1)
+        github.release["assets"][0]["content"] = program(9)
         with self.assertRaisesRegex(release.Stop, "damaged"):
             self.run_release(github)
 
