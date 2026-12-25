@@ -44,7 +44,7 @@ Must 'Windows lists it' ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $Ve
 
 # The menu, with a program listening that the owner could share.
 $node = Start-Process node -ArgumentList '-e', '"require(''http'').createServer((q,s)=>s.end(''hi'')).listen(3456)"' -PassThru -WindowStyle Hidden
-Start-Sleep 2
+Await 'a web page runs on this computer' { try { (Invoke-WebRequest 'http://127.0.0.1:3456/' -TimeoutSec 2).Content -eq 'hi' } catch { $false } }
 Copy-Item apps/macos/sample.json $work
 foreach ($language in 'zh', 'en') {
   $env:PILLARS_CHECK = "$work"; $env:PILLARS_LANGUAGE = $language

@@ -16,20 +16,15 @@ import (
 
 var getExtendedTCPTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
-// listener is one row of Windows' table of programs that accept connections.
-type listener struct {
-	host netip.Addr
-	port int
-	pid  uint32
-}
-
-func listeners(family uint32) []listener {
-	const kind = 3 // TCP_TABLE_OWNER_PID_LISTENER
+// listening asks Windows which programs accept IPv4 connections. A program that
+// listens on every address, IPv6 included, is in this table too.
+func listening(context.Context) []Service {
+	const listeners, row = 3, 24 // TCP_TABLE_OWNER_PID_LISTENER, MIB_TCPROW_OWNER_PID
 	size := uint32(16 << 10)
 	var table []byte
 	for { // the table may grow between two calls
 		table = make([]byte, size)
-		result, _, _ := getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), kind, 0)
+		result, _, _ := getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(&size)), 0, windows.AF_INET, listeners, 0)
 		if result == 0 {
 			break
 		}
@@ -37,37 +32,25 @@ func listeners(family uint32) []listener {
 			return nil
 		}
 	}
-	var found []listener
-	for i := range int(binary.LittleEndian.Uint32(table)) {
-		if family == windows.AF_INET6 { // MIB_TCP6ROW_OWNER_PID
-			row := table[4+i*56:]
-			found = append(found, listener{netip.AddrFrom16([16]byte(row[:16])), int(binary.BigEndian.Uint16(row[20:22])), binary.LittleEndian.Uint32(row[52:56])})
-		} else { // MIB_TCPROW_OWNER_PID
-			row := table[4+i*24:]
-			found = append(found, listener{netip.AddrFrom4([4]byte(row[4:8])), int(binary.BigEndian.Uint16(row[8:10])), binary.LittleEndian.Uint32(row[20:24])})
-		}
-	}
-	return found
-}
-
-// listening asks Windows which programs accept connections. One that listens on
-// every address, as Node does, is only in the table for IPv6.
-func listening(context.Context) []Service {
 	system, _ := windows.GetSystemWindowsDirectory()
 	var services []Service
-	for _, l := range append(listeners(windows.AF_INET), listeners(windows.AF_INET6)...) {
+	for i := range int(binary.LittleEndian.Uint32(table)) {
+		entry := table[4+i*row:]
+		host := netip.AddrFrom4([4]byte(entry[4:8]))
+		port := int(binary.BigEndian.Uint16(entry[8:10]))
+		pid := binary.LittleEndian.Uint32(entry[20:24])
 		// High ports are picked at random and will be different next time.
-		if l.port == 0 || l.port >= 49152 || !l.host.IsUnspecified() && l.host != netip.AddrFrom4([4]byte{127, 0, 0, 1}) ||
-			l.pid == uint32(os.Getpid()) || slices.ContainsFunc(services, func(s Service) bool { return s.Port == l.port }) {
+		if port == 0 || port >= 49152 || !host.IsUnspecified() && host != netip.AddrFrom4([4]byte{127, 0, 0, 1}) ||
+			pid == uint32(os.Getpid()) || slices.ContainsFunc(services, func(s Service) bool { return s.Port == port }) {
 			continue
 		}
 		// Windows hides the path of its own services and of other people's programs.
-		path := programPath(l.pid)
+		path := programPath(pid)
 		if path == "" || inside(path, system) {
 			continue
 		}
 		program := strings.TrimSuffix(strings.ToLower(filepath.Base(path)), ".exe")
-		services = append(services, Service{l.port, program, riskOf(program, strconv.Itoa(l.port)), installedApp(path, program)})
+		services = append(services, Service{port, program, riskOf(program, strconv.Itoa(port)), installedApp(path, program)})
 	}
 	slices.SortFunc(services, func(a, b Service) int { return a.Port - b.Port })
 	return services
