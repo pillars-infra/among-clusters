@@ -76,7 +76,9 @@ Must 'the old one has ended' (-not (Get-Process Pillars -ErrorAction SilentlyCon
 
 Start-Process $program
 Await 'starts again' { (Tray) -ne [IntPtr]::Zero }
-New-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Pillars -Value "`"$program`"" -Force | Out-Null
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (-not (Test-Path $run)) { New-Item $run | Out-Null }
+New-ItemProperty $run -Name Pillars -Value "`"$program`"" -Force | Out-Null
 Run "$env:LOCALAPPDATA\Programs\Pillars\Uninstall.exe" '/S' | Out-Null
 Await 'removes everything' { -not (Test-Path $program) -and -not (Test-Path $shortcut) -and -not (Test-Path $uninstallKey) -and -not (Get-Process Pillars -ErrorAction SilentlyContinue) }
-Must 'no longer opens at login' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Pillars)
+Must 'no longer opens at login' (-not (Get-ItemProperty $run).Pillars)
