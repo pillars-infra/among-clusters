@@ -145,6 +145,14 @@ def signed(program):
     return struct.unpack_from("<I", program, tables + 4 * 8 + 4)[0] > 0
 
 
+def drop_unsigned(folder):
+    """Only signed Windows apps are offered to the public."""
+    for file in pathlib.Path(folder).glob(PLATFORMS["windows"]["file"].format("*")):
+        if not signed(file.read_bytes()):
+            file.unlink()
+            print(f"{file.name} is not signed, so it is left out")
+
+
 def record(old, version, asset):
     """The site's record of one download, checked against the bytes people will get."""
     with urllib.request.urlopen(asset["browser_download_url"]) as answer:
@@ -224,10 +232,14 @@ def main(arguments):
     parser.add_argument("--no-site", action="store_true", help="leave pilrs.org as it is")
     parser.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     parser.add_argument("--intro", default="", help="text to start the site's pull request with")
+    parser.add_argument("--drop-unsigned", metavar="FOLDER", help=argparse.SUPPRESS)  # for the workflow
     options = parser.parse_args(arguments)
     version, wanted = options.version, [name for name in PLATFORMS if not options.only or name in options.only]
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", version):
         raise Stop(f"not a version: {version}")
+    if options.drop_unsigned:
+        drop_unsigned(options.drop_unsigned)
+        return 0
 
     release = release_of(version)
     if release:
@@ -245,9 +257,11 @@ def main(arguments):
         if there:
             print(f"{name}: in the release")
         elif "build" not in kind:
-            if release:
+            if release and options.only:
                 raise Stop(f"{name}: release {version} was made without it; use a new version")
-            print(f"{name}: built and tested on GitHub")
+            print(f"{name}: " + ("not in this release" if release else "built and tested on GitHub" + (", left out if not signed" if name == "windows" else "")))
+            if release:
+                continue
         else:
             reason = mac_settings()[0]
             print(f"{name}: " + (f"left out, {reason}" if reason else "built, signed and notarized on this Mac"))
@@ -266,6 +280,8 @@ def main(arguments):
         build_on_github(version, head)
         release = wait("the release", lambda: release_of(version), 5, 5)
         found = assets(release)
+    absent = [name for name in wanted if "build" not in PLATFORMS[name] and PLATFORMS[name]["file"].format(version) not in found]
+    offered = [name for name in offered if name not in absent]
     commit = gh(f"repos/{CODE}/commits/node-v{version}")["sha"]
     for name in wanted:
         kind = PLATFORMS[name]
@@ -277,7 +293,9 @@ def main(arguments):
     if offered:
         print("Moving pilrs.org")
         publish_on_site(version, offered, found, options.intro)
-    print(f"Released {version}: {', '.join(name for name in wanted if name not in later) or 'nothing'}")
+    print(f"Released {version}: {', '.join(name for name in wanted if name not in later and name not in absent) or 'nothing'}")
+    for name in absent:
+        print(f"Left out: {name}" + (", because its installer is not signed yet" if name == "windows" else ""))
     for name, reason in later.items():
         print(f"Still to do: {name} ({reason}). Run the same command there.")
     return 3 if later else 0
