@@ -1,5 +1,6 @@
 // Command among-node connects this computer to a network and shares only the
-// local services its owner names. Every command prints JSON.
+// local services its owner names. Every command prints text for people in a
+// terminal, and JSON everywhere else.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -21,9 +23,13 @@ import (
 const usage = `among-node connects this computer to a network, sharing only what you name.
 
   among-node login                sign in with an account in the browser to connect
+       --code                     show a code to enter on a phone or another computer;
+                                  chosen by itself where no browser can open
        --network URL              another network than the public one of Pillars
   among-node join CODE            use an invitation code ("-" reads it from standard input)
   among-node up                   stay connected until stopped (keep this running)
+  among-node service on           stay connected in the background, also after a restart
+                                  (Linux and macOS); "off" ends that, "status" tells
   among-node panel                open a page to join, share, see who is watching and stop
        --no-browser               print the page's one-time link instead of opening it
   among-node app                  for a desktop app: takes requests as lines of JSON on
@@ -46,6 +52,7 @@ const usage = `among-node connects this computer to a network, sharing only what
   among-node stop                 disconnect; shares are kept for the next "up"
   among-node leave                disconnect and delete this computer's key and shares
   among-node version
+       --json                     with any command: print JSON, as programs get it
 
 Nothing is reachable until the network operator also approves a share. On a computer
 connected by login, you open web pages to people yourself with link.
@@ -53,7 +60,11 @@ connected by login, you open web pages to people yourself with link.
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
+		if isTerminal(os.Stderr) && !plainJSON {
+			fmt.Fprintln(os.Stderr, t("没有成功：", "Error: ")+explain(err))
+		} else {
+			_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
+		}
 		os.Exit(1)
 	}
 }
@@ -67,24 +78,33 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if directory, err = filepath.Abs(directory); err != nil {
+		return err
+	}
 	node := edgenode.OpenNode(directory)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command, args := args[0], args[1:]
-	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1, "publish": 1, "unpublish": 1}[command]
+	want := map[string]int{"join": 1, "share": 2, "unshare": 1, "link": 1, "unlink": 1, "publish": 1, "unpublish": 1, "service": 1}[command]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.BoolVar(&plainJSON, "json", false, "print JSON, as programs get it")
 	allowLAN, confirmSensitive := new(bool), new(bool)
 	if command == "share" {
 		flags.BoolVar(allowLAN, "allow-lan", false, "the target is another device on the local network")
 		flags.BoolVar(confirmSensitive, "confirm-sensitive", false, "the owner explicitly wants to share a remote-control service")
 	}
-	network := new(string)
+	network, withCode := new(string), new(bool)
 	if command == "login" {
+		flags.BoolVar(withCode, "code", false, "show a code to enter on a phone or another computer")
 		flags.StringVar(network, "network", "", "sign-in address of the network, such as https://login.share.example.com")
 	}
 	publicFor := new(time.Duration)
 	if command == "publish" {
 		flags.DurationVar(publicFor, "for", 24*time.Hour, "how long anyone can open it")
+	}
+	background := new(bool)
+	if command == "up" {
+		flags.BoolVar(background, "background", false, "used by the service: respects an earlier stop")
 	}
 	noBrowser := new(bool)
 	if command == "panel" {
@@ -111,15 +131,20 @@ func run(args []string) error {
 	}
 	switch command {
 	case "login":
-		name, account, err := node.SignIn(ctx, *network, func(link string) error {
-			fmt.Fprintln(os.Stderr, "Sign in with your browser. If it does not open, use this address on this computer:\n"+link)
-			_ = edgenode.OpenBrowser(link)
-			return nil
-		})
+		var name, account string
+		if *withCode || !hasBrowser() {
+			name, account, err = node.SignInElsewhere(ctx, *network, showCode)
+		} else {
+			name, account, err = node.SignIn(ctx, *network, func(link string) error {
+				fmt.Fprintln(os.Stderr, t("请在浏览器里登录。如果没有自动打开，请在这台电脑上打开这个地址：\n", "Sign in with your browser. If it does not open, use this address on this computer:\n")+link)
+				_ = edgenode.OpenBrowser(link)
+				return nil
+			})
+		}
 		if err != nil {
 			return err
 		}
-		return output(map[string]any{"joined": true, "node": name, "account": account, "next": "run among-node up and keep it running; nothing is shared yet"})
+		return output(joined{true, name, account, "run among-node up and keep it running; nothing is shared yet"})
 	case "join":
 		code := values[0]
 		if code == "-" {
@@ -131,10 +156,27 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return output(map[string]any{"joined": true, "node": name, "next": "run among-node up and keep it running; nothing is shared yet"})
+		return output(joined{true, name, "", "run among-node up and keep it running; nothing is shared yet"})
 	case "up":
 		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		if *background {
+			return runInBackground(ctx, node)
+		}
+		// Another connection would end the service's, and nothing would start that again.
+		if manager, managerErr := findManager(directory); managerErr == nil && manager.installed() && manager.running() {
+			return errors.New("this computer is already connected in the background; end that with among-node service off")
+		}
+		if isTerminal(os.Stderr) && !plainJSON {
+			node.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+			fmt.Fprintln(os.Stderr, t("正在保持连接，按 Ctrl+C 断开。想关掉窗口也不断开，请用 among-node service on。", "Staying connected. Press Ctrl+C to disconnect. To stay connected without this window, use among-node service on."))
+		}
 		return node.Run(ctx)
+	case "service":
+		result, err := service(node, directory, values[0])
+		if err != nil {
+			return err
+		}
+		return output(result)
 	case "app":
 		node.Log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		return edgenode.ServeApp(ctx, node, os.Stdin, os.Stdout)
@@ -160,7 +202,7 @@ func run(args []string) error {
 		if view, viewErr := node.View(); viewErr == nil && view.Account != "" {
 			next = "nobody can open it yet; run among-node link " + share.Name + " for each person who may"
 		}
-		return output(map[string]any{"share": share, "next": next})
+		return output(sharedNow{share, next})
 	case "link":
 		link, err := node.Link(ctx, values[0])
 		if err != nil {
@@ -188,7 +230,12 @@ func run(args []string) error {
 	case "stop":
 		err = node.Stop()
 	case "leave":
-		err = node.Leave()
+		if err = node.Leave(); err == nil {
+			// Whoever connects this computer next decides about the background again.
+			if manager, managerErr := findManager(directory); managerErr == nil && manager.installed() {
+				_, err = service(node, directory, "off")
+			}
+		}
 	case "status":
 		view, err := node.View()
 		if err != nil {
@@ -196,7 +243,7 @@ func run(args []string) error {
 		}
 		return output(view)
 	case "version", "--version":
-		return output(map[string]string{"version": edgenode.Version})
+		return output(versionInfo{edgenode.Version})
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 		return nil
@@ -206,10 +253,16 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	return output(map[string]bool{"ok": true})
+	return output(done{true})
 }
 
 func output(value any) error {
+	if isTerminal(os.Stdout) && !plainJSON {
+		if text := describe(value); text != "" {
+			_, err := fmt.Println(text)
+			return err
+		}
+	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)

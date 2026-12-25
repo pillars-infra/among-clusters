@@ -34,6 +34,23 @@ among-node share web 3000
 among-node status
 ```
 
+### Install and stay connected
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pillars-infra/among-clusters/main/scripts/install-node.sh | sh
+among-node login
+among-node service on    # connects in the background, also after a restart
+```
+
+The installer is for Linux and macOS. It checks the download against `SHA256SUMS`, needs no
+administrator rights and updates when it runs again. The service is a systemd or launchd
+service of the user; for root, of the whole machine. It respects `among-node stop`, also after
+a restart, and gives way when the desktop app connects. `among-node service off` removes it,
+and so does `leave`.
+
+In a terminal, commands print text in Chinese or English. Programs that read the output get
+JSON; `--json` prints it in a terminal too.
+
 The endpoint may be an IP address: the invitation carries the relay's own CA, so no
 domain or public certificate is involved.
 
@@ -189,7 +206,13 @@ No operator watches these computers, so their owners approve for themselves with
 - There is no limit on traffic yet. Whoever can open accounts at the provider can use the
   relay's connection, so choose the provider and the number with that in mind.
 
-The program opens a port on `127.0.0.1` while it waits for the browser, and only the
+Over SSH, and on Linux without a desktop, `login` shows a code instead; `--code` asks for one
+anywhere. The owner opens the network's sign-in address on a phone or another computer and
+enters it. A code lasts 10 minutes and works once. The page names the kind of computer and
+warns against codes that somebody else sent, because that would connect their computer to the
+person's account. Knowing the code is not enough to get the connection.
+
+Otherwise the program opens a port on `127.0.0.1` while it waits for the browser, and only the
 program that started can use the answer (PKCE). It never sees the password or a token of
 the provider.
 

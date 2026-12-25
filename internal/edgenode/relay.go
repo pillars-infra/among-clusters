@@ -101,6 +101,7 @@ type Relay struct {
 
 	connectMu sync.Mutex
 	connects  map[string]connectGrant // by hash of the code
+	devices   map[string]device       // by code; also under connectMu
 }
 
 func NewRelay(config RelayConfig) (*Relay, error) {
@@ -145,7 +146,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, enrolling: make(chan struct{}, 32)}
+	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, devices: map[string]device{}, enrolling: make(chan struct{}, 32)}
 	if r.activity, err = openActivity(config.Directory); err != nil {
 		return nil, err
 	}

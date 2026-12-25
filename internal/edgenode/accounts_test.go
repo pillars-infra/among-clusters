@@ -25,7 +25,7 @@ func startAccounts(t *testing.T, limit int) (*network, *httptest.Server, *provid
 // guest is a computer that has not joined and reaches the test's network.
 func (n *network) guest(gate *httptest.Server) *Node {
 	node := OpenNode(n.t.TempDir())
-	node.poll, node.heartbeat = 20*time.Millisecond, 200*time.Millisecond
+	node.poll, node.heartbeat, node.devicePoll = 20*time.Millisecond, 200*time.Millisecond, 20*time.Millisecond
 	proxy := &http.Transport{DialContext: dialTo(gate.Listener.Addr().String())}
 	n.t.Cleanup(proxy.CloseIdleConnections)
 	node.web = &http.Client{Transport: proxy, Timeout: 10 * time.Second}
