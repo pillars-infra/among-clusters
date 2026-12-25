@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -129,7 +128,7 @@ func riskOf(program string, port string) string {
 }
 
 // LocalServices lists what the owner could share, so that nobody has to know a
-// port number. It is empty where lsof is missing. An app from the Mac App Store
+// port number. An app from the Mac App Store
 // may not see other programs, so there it asks the usual ports for a web page.
 func LocalServices(ctx context.Context) []Service {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -137,11 +136,7 @@ func LocalServices(ctx context.Context) []Service {
 	if os.Getenv("APP_SANDBOX_CONTAINER_ID") != "" { // set by macOS
 		return webPages(ctx, usualPorts())
 	}
-	list, _ := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output() // also fails when some processes are hidden
-	return parseServices(list, os.Getpid(), func(pid string) string {
-		path, _ := exec.CommandContext(ctx, "ps", "-o", "comm=", "-p", pid).Output()
-		return strings.TrimSpace(string(path))
-	})
+	return listening(ctx)
 }
 
 func parseServices(list []byte, self int, pathOf func(pid string) string) []Service {
