@@ -94,6 +94,7 @@ type Relay struct {
 	activity      *activityLog
 	visits        *visitBook
 	operators     *signins
+	owners        *signins // people who look at their own computers
 	visitorScheme string
 	visitorSuffix string
 	login         *loginProvider // nil when off
@@ -160,6 +161,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	r.visits = openVisitBook(config.Directory)
 	r.operators = newSignins("pillars_console", config.now)
 	r.visitorScheme, r.visitorSuffix = visitorScheme, visitorSuffix
+	r.owners = newSignins(r.mineCookie(), config.now)
 	if config.Login != (LoginConfig{}) {
 		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix, "callback"); err != nil {
 			return nil, err

@@ -130,3 +130,9 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .toast { position: fixed; inset: auto 16px 20px; margin: auto; width: fit-content; max-width: 480px; padding: 12px 18px; border-radius: 10px; background: var(--ink); color: var(--ground); z-index: 5; }
 .device-code { font: 600 1.6rem/1.4 ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; text-align: center; }
 input.device-code { width: 100%; margin-bottom: 1rem; }
+a { color: var(--open); }
+.card { padding: 20px 0; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.card h2 { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.card .service { display: grid; gap: 10px; padding: 16px; border-radius: 12px; background: var(--raised); }
+.card .service > .row > button { flex: 1 1 auto; }
+.card > .plain { justify-self: start; padding-inline: 0; }

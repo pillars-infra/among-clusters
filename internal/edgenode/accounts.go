@@ -94,7 +94,7 @@ func (c *connectRequest) answer(w http.ResponseWriter, name, value string) {
 func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
 	started := r.takeAttempt(w, request)
-	if (started.Connect == nil && started.Device == "") || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
+	if (started.Connect == nil && started.Device == "" && !started.Mine) || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
 		return
 	}
@@ -103,7 +103,11 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 		login = r.backupLogin
 	}
 	if query.Get("code") == "" || login == nil { // for example, the person pressed cancel
-		if started.Device != "" {
+		switch {
+		case started.Mine:
+			servePageState(w, http.StatusOK, "mine.html", loginFailed)
+			return
+		case started.Device != "":
 			servePageState(w, http.StatusOK, "device.html", loginFailed)
 			return
 		}
@@ -111,6 +115,10 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
+	if started.Mine {
+		r.finishMine(w, email, verified, err)
+		return
+	}
 	if started.Device != "" {
 		state := loginFailed
 		if err != nil {

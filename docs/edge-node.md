@@ -206,6 +206,11 @@ No operator watches these computers, so their owners approve for themselves with
 - There is no limit on traffic yet. Whoever can open accounts at the provider can use the
   relay's connection, so choose the provider and the number with that in mind.
 
+At `/.pillars/mine` on the sign-in address, owners see the computers of their account, on a
+phone or anywhere else. They can make links to services that a computer already offers, remove
+a person, close a service and remove a lost computer. Offering something new is only possible
+on the computer. A sign-in lasts 12 hours, or until the relay restarts.
+
 Over SSH, and on Linux without a desktop, `login` shows a code instead; `--code` asks for one
 anywhere. The owner opens the network's sign-in address on a phone or another computer and
 enters it. A code lasts 10 minutes and works once. The page names the kind of computer and

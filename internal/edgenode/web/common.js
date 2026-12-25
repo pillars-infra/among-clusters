@@ -118,6 +118,11 @@ const Pillars = {};
     [/target must|target host/, "请填端口号，例如 3000，或本机地址，例如 127.0.0.1:3000。"],
     [/not a web page/, "这不是网页服务，不能用访问链接打开。"],
     [/named visitors are off/, "这个网络还没有启用按人访问。"],
+    [/is not shared, or this computer is not connected/, "这台电脑不在线，或已经停止分享这个服务。"],
+    [/at most \d+ people can have a link/, "这个服务的链接已经发满。先移除不需要的人，再生成新的。"],
+    [/opened this service in another way/, "管理员用别的方式开放了这个服务，不能再生成链接。"],
+    [/no longer in your account/, "这台电脑或这个人已经不在你的账户里了。"],
+    [/sign-in service does not answer/, "登录服务暂时没有响应，请稍后再试。"],
     [/sign in with a new link/, "登录已失效，请用新的登录链接打开。"],
     [/Failed to fetch|NetworkError|Load failed/, "暂时连不上，正在重试。"],
   ];
