@@ -43,15 +43,15 @@ Must 'the program carries its version' ((Get-Item $program).VersionInfo.FileVers
 Must 'Windows lists it' ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $Version)
 
 # The menu, with a program listening that the owner could share.
-$node = Start-Process node -ArgumentList '-e', '"require(''http'').createServer((q,s)=>s.end(''hi'')).listen(3456)"' -PassThru -WindowStyle Hidden
-Await 'a web page runs on this computer' { try { (Invoke-WebRequest 'http://127.0.0.1:3456/' -TimeoutSec 2).Content -eq 'hi' } catch { $false } }
+$node = Start-Process node -ArgumentList 'examples/share-demo/server.mjs' -PassThru -WindowStyle Hidden
+Await 'a web page runs on this computer' { try { (Invoke-WebRequest 'http://127.0.0.1:4321/' -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
 Copy-Item apps/macos/sample.json $work
 foreach ($language in 'zh', 'en') {
   $env:PILLARS_CHECK = "$work"; $env:PILLARS_LANGUAGE = $language
   Must "checks itself in $language" ((Run $program '-') -eq 0)
   $menu = Get-Content "$work\menu.txt" -Encoding utf8 -Raw
   Write-Host $menu
-  Must 'finds the running program' ($menu -match 'found: .*node:3456')
+  Must 'finds the running program' ($menu -match 'found: .*node:4321')
   Must 'has its icon' ($menu -match 'icon: true')
   $words = if ($language -eq 'zh') { '用账户登录', '公开给所有人', '集群信任' } else { 'Sign in', 'Open to everyone', 'Cluster trust' }
   foreach ($word in $words) { Must "says $word" ($menu.Contains($word)) }
