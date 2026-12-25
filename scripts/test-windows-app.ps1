@@ -35,7 +35,7 @@ function Picture($name) {
   $bitmap.Save("$Pictures\$name.png")
 }
 function MenuOpen { $m = [Win]::FindWindow('#32768', $null); $m -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($m) }
-function Tray { [Win]::FindWindow('PillarsNotificationIcon', $null) }
+function Tray { [Win]::FindWindow('PillarsNotificationIcon', 'Pillars') }
 
 Must 'installs without questions' ((Run $Setup '/S') -eq 0)
 Must 'the program and its shortcut are there' ((Test-Path $program) -and (Test-Path $shortcut))
