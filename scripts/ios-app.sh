@@ -4,7 +4,7 @@
 #   scripts/ios-app.sh VERSION FOLDER     makes FOLDER/Pillars.ipa for TestFlight and the App Store
 # The second needs SIGN_IDENTITY (the fingerprint of an Apple Distribution certificate) and
 # IOS_PROFILE (an App Store provisioning profile for org.amocls.pillars). BUILD numbers each
-# upload of the same version. SIMULATOR names the simulated iPhone, if not the first one found.
+# upload of the same version. MODEL names the simulated iPhone.
 set -euo pipefail
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 what=$1; mkdir -p "$2"; folder=$(cd "$2" && pwd)
@@ -14,25 +14,27 @@ build=(xcodebuild -quiet -project Pillars.xcodeproj -scheme Pillars -derivedData
 id=org.amocls.pillars
 
 if [ "$what" = pictures ]; then
-  phone=${SIMULATOR:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone.*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}
-  [ -n "$phone" ] || { echo "No simulated iPhone; install an iOS runtime in Xcode"; exit 1; }
-  "${build[@]}" -configuration Debug -destination "id=$phone" CODE_SIGNING_ALLOWED=NO build
+  # A simulated iPhone of its own, removed at the end with its two gigabytes.
+  model=$(xcrun simctl list devicetypes | sed -n "s/^${MODEL:-iPhone 1[0-9]} (\(.*\))\$/\1/p" | tail -1)
+  [ -n "$model" ] || { echo "No such simulated iPhone"; exit 1; }
+  "${build[@]}" -configuration Debug -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO build
   app="$work/derived/Build/Products/Debug-iphonesimulator/Pillars.app"
-  # Only a simulator that this script started is shut down again.
-  if ! xcrun simctl list devices booted | grep -q "$phone"; then
-    xcrun simctl boot "$phone"; trap 'xcrun simctl shutdown "$phone"; rm -rf "$work"' EXIT
-  fi
-  xcrun simctl bootstatus "$phone" >/dev/null
+  phone=$(xcrun simctl create "Pillars pictures" "$model")
+  trap 'xcrun simctl shutdown "$phone" 2>/dev/null; xcrun simctl delete "$phone"; rm -rf "$work"' EXIT
+  xcrun simctl bootstatus "$phone" -b >/dev/null
   xcrun simctl install "$phone" "$app"
+  shoot() { # language screen name
+    SIMCTL_CHILD_PILLARS_SAMPLE=$2 xcrun simctl launch --terminate-running-process "$phone" $id -AppleLanguages "($1)" >/dev/null
+    sleep 4
+    # Without -q: grep would stop early, and the broken pipe would look like a failure.
+    xcrun simctl spawn "$phone" launchctl list | grep "$id" >/dev/null || { echo "The app ended by itself: $3"; exit 1; }
+    xcrun simctl io "$phone" screenshot "$folder/$3.png" 2>/dev/null
+  }
   for language in zh-Hans zh-Hant en; do
-    for screen in signed-out list computer; do
-      SIMCTL_CHILD_PILLARS_SAMPLE=$screen xcrun simctl launch --terminate-running-process "$phone" $id -AppleLanguages "($language)" >/dev/null
-      sleep 4
-      xcrun simctl spawn "$phone" launchctl list | grep -q "$id" || { echo "The app ended by itself: $language $screen"; exit 1; }
-      xcrun simctl io "$phone" screenshot "$folder/$language-$screen.png" 2>/dev/null
-    done
+    for screen in signed-out list computer; do shoot $language $screen "$language-$screen"; done
   done
-  xcrun simctl terminate "$phone" $id
+  xcrun simctl ui "$phone" appearance dark
+  for screen in signed-out list computer; do shoot en $screen "dark-$screen"; done
   ls "$folder"
   exit
 fi

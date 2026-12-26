@@ -28,9 +28,9 @@ struct Welcome: View {
                     Text(t("先在电脑上安装 Pillars，再用同一个账户在这里登录。", "Install Pillars on a computer first, then sign in here with the same account.")).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 18) {
-                    Label(t("看电脑在不在线、谁正在看", "See which computers are online and who is watching"), systemImage: "eye")
-                    Label(t("给一个人发专用链接", "Send a personal link to one person"), systemImage: "link")
-                    Label(t("随时停止访问", "Stop access at any time"), systemImage: "hand.raised")
+                    point(t("看电脑在不在线、谁正在看", "See which computers are online and who is watching"), "eye")
+                    point(t("给一个人发专用链接", "Send a personal link to one person"), "link")
+                    point(t("随时停止访问", "Stop access at any time"), "hand.raised")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,6 +48,14 @@ struct Welcome: View {
             .padding(.horizontal, 28).padding(.vertical, 14)
             .background(.background)
         }
+    }
+}
+
+/// Icons differ in width; a fixed column keeps the words in line.
+private func point(_ words: String, _ symbol: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 12) {
+        Image(systemName: symbol).foregroundStyle(.tint).frame(width: 28).accessibilityHidden(true)
+        Text(words)
     }
 }
 

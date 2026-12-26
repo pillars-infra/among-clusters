@@ -9,8 +9,11 @@ let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") ?? false
 let traditional = Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hant") ?? false
 func t(_ zh: String, _ en: String) -> String {
     guard chinese else { return en }
-    return traditional ? zh.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? zh : zh
+    guard traditional, let text = zh.applyingTransform(StringTransform("Hans-Hant"), reverse: false) else { return zh }
+    return taiwanese.reduce(text) { $0.replacing($1.0, with: $1.1) }
 }
+/// Where the usual word differs, not only its letters.
+private let taiwanese = [("登錄", "登入"), ("鏈接", "連結"), ("訪問", "存取"), ("在線", "在線上"), ("網絡", "網路"), ("賬戶", "帳戶"), ("郵箱", "電子郵件"), ("運行", "執行")]
 
 struct Computer: Decodable, Identifiable, Hashable {
     let name: String, online: Bool, platform: String?, shares: [Share]
