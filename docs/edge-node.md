@@ -141,6 +141,9 @@ The script opens the finished app once with an empty private folder and prints i
 downloaded copy. For others, set `SIGN_IDENTITY` to a Developer ID certificate and
 `NOTARY_PROFILE` to credentials saved with `xcrun notarytool store-credentials`.
 
+The app's names in each language, and where each app is distributed, are in
+[`apps/distribution.json`](../apps/distribution.json): on a Mac set to Chinese it is called 柱云.
+
 ## The Windows app
 
 Pillars for Windows is an icon in the notification area with the same menu as on a Mac,

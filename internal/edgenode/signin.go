@@ -242,7 +242,7 @@ func clipLine(value string) string {
 
 var signInPage = template.Must(template.New("").Parse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pillars</title>
 <style>:root{color-scheme:light dark}body{font:17px/1.6 system-ui,sans-serif;max-width:32em;margin:18vh auto;padding:0 1.5em}h1{font-size:1.5em;margin:0 0 .4em}p{margin:.2em 0}</style>
-{{if .}}<h1>没有接入 · Not connected</h1><p>请关闭这个页面，回到 Pillars 重试。</p><p>Close this page and try again in Pillars.</p><p><small>{{.}}</small></p>
+{{if .}}<h1>没有接入 · Not connected</h1><p>请关闭这个页面，回到 App 重试。</p><p>Close this page and try again in Pillars.</p><p><small>{{.}}</small></p>
 {{else}}<h1>已接入 · Connected</h1><p>可以关闭这个页面了。在你选出服务之前，不会分享任何东西。</p><p>You can close this page. Nothing is shared until you pick a service.</p>{{end}}`))
 
 func serveSignInResult(w http.ResponseWriter, problem error) {

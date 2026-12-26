@@ -1,0 +1,54 @@
+{
+  "about": "The names of the Pillars apps in each language, and where and how each one is distributed. scripts/mac-app.sh takes the Mac app's names from here. Update a build's row after each upload. This repository is public: no certificate or key numbers, and no accounts.",
+  "publisher": "Reachieve LLC",
+  "identifier": "org.amocls.pillars",
+  "names": {
+    "app": {"en": "Pillars", "zh-Hans": "柱云", "zh-Hant": "柱雲"},
+    "appStore": {"en-US": "Pillars Cloud", "zh-Hans": "柱云"}
+  },
+  "appStore": {
+    "record": "6852267604",
+    "sku": "org.amocls.pillars",
+    "primaryLanguage": "en-US",
+    "platforms": ["macOS", "iOS"],
+    "status": "not submitted for review",
+    "countries": {"excluded": ["FR"], "chosen": false, "note": "France asks for its own encryption papers. Mainland China asks for a security assessment and an AI-generated content declaration."},
+    "encryption": {"algorithms": "standard", "own": false, "note": "TLS and QUIC from Go, not from the system. The same answer goes with every build."},
+    "testFlight": {"groups": [{"name": "Internal", "kind": "internal", "automatic": true}]}
+  },
+  "platforms": {
+    "macOS": {
+      "minimumSystem": "13.0",
+      "architectures": ["arm64", "x86_64"],
+      "languages": ["en", "zh-Hans"],
+      "channels": {
+        "website": {"url": "https://pilrs.org/download/", "version": "0.1.0-alpha.6", "signing": "Developer ID, notarized", "status": "public"},
+        "testFlight": {"group": "Internal", "builds": [
+          {"version": "1.0.0", "build": 1, "commit": "8a55fb359bf5330196768141bb8b42b9e072f28d", "uploaded": "2026-12-26", "status": "testing"}
+        ]},
+        "appStore": {"status": "not submitted"}
+      }
+    },
+    "iOS": {
+      "languages": ["en", "zh-Hans"],
+      "channels": {
+        "testFlight": {"group": "Internal", "builds": []},
+        "appStore": {"status": "not submitted"}
+      }
+    },
+    "Windows": {
+      "minimumSystem": "Windows 10, 64-bit",
+      "languages": ["en", "zh-Hans"],
+      "channels": {
+        "website": {"status": "waiting for a signing certificate"}
+      }
+    },
+    "Linux": {
+      "architectures": ["amd64", "arm64"],
+      "languages": ["en"],
+      "channels": {
+        "gitHubRelease": {"version": "0.1.0-alpha.7", "form": "command line", "status": "public"}
+      }
+    }
+  }
+}

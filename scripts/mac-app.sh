@@ -20,6 +20,12 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 id=org.amocls.pillars; [ -z "${STORE:-}" ] || [ -n "${STORE_PROFILE:-}" ] || id=$id.trial
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp apps/macos/Pillars.icns "$app/Contents/Resources/"
+name() { plutil -extract "names.app.$1" raw -o - apps/distribution.json; }
+for language in en zh-Hans zh-Hant; do
+  mkdir "$app/Contents/Resources/$language.lproj"
+  printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$(name $language)" "$(name $language)" >"$app/Contents/Resources/$language.lproj/InfoPlist.strings"
+  plutil -lint "$app/Contents/Resources/$language.lproj/InfoPlist.strings"
+done
 flags="-s -w -X github.com/re8ch/among-clusters/internal/edgenode.Version=$version"
 for arch in arm64 amd64; do
   CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "$flags" -o "$work/node-$arch" ./cmd/node
@@ -35,6 +41,9 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundleName</key><string>Pillars</string>
+<key>CFBundleDisplayName</key><string>Pillars</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleExecutable</key><string>Pillars</string>
 <key>CFBundleIconFile</key><string>Pillars</string>
 <key>CFBundlePackageType</key><string>APPL</string>

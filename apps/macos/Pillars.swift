@@ -272,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func draw() {
         let (mark, title) = summary()
         item.button?.image = mark.image(title)
-        item.button?.toolTip = "Pillars: " + title
+        item.button?.toolTip = t("柱云：", "Pillars: ") + title
         menu.removeAllItems()
         contents(title).forEach(menu.addItem)
     }
