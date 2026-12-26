@@ -24,7 +24,8 @@
       "channels": {
         "website": {"url": "https://pilrs.org/download/", "version": "0.1.0-alpha.6", "signing": "Developer ID, notarized", "status": "public"},
         "testFlight": {"group": "Internal", "builds": [
-          {"version": "1.0.0", "build": 1, "commit": "8a55fb359bf5330196768141bb8b42b9e072f28d", "uploaded": "2026-12-26", "status": "testing"}
+          {"version": "1.0.0", "build": 1, "commit": "8a55fb359bf5330196768141bb8b42b9e072f28d", "uploaded": "2026-12-26", "status": "testing"},
+          {"version": "1.0.0", "build": 2, "commit": "129ff90a3ebafce70c446392d556da7930f91a1c", "uploaded": "2026-12-26", "status": "testing"}
         ]},
         "appStore": {"status": "not submitted"}
       }
