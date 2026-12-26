@@ -11,6 +11,7 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: python3 -m unittest discover -s scripts -p test_release_image.py -v
+      - run: python3 scripts/test_distribution.py
       - uses: azure/setup-helm@v4
       - name: Lint and render all charts
         run: |
