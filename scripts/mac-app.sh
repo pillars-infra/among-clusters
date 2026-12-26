@@ -54,7 +54,8 @@ if [ -n "${STORE:-}" ]; then
   tool+=(--entitlements apps/macos/store-tool.entitlements)
   cp apps/macos/store-app.entitlements "$work/app.entitlements"; whole=(--entitlements "$work/app.entitlements")
   if [ -n "${STORE_PROFILE:-}" ]; then
-    cp "$STORE_PROFILE" "$app/Contents/embedded.provisionprofile"
+    # The store refuses files that only root can read (error 90255), so do not keep a private file mode.
+    install -m 644 "$STORE_PROFILE" "$app/Contents/embedded.provisionprofile"
     team=$(security cms -D -i "$STORE_PROFILE" | plutil -extract TeamIdentifier.0 raw -)
     /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $team.$id" -c "Add :com.apple.developer.team-identifier string $team" "$work/app.entitlements"
   fi
