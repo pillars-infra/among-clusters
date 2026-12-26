@@ -36,7 +36,9 @@
       "encryption": {"algorithms": "none", "own": false, "note": "Only HTTPS from the system, so the app says ITSAppUsesNonExemptEncryption = NO and no papers are asked for."},
       "languages": ["en", "zh-Hans", "zh-Hant"],
       "channels": {
-        "testFlight": {"group": "Internal", "builds": []},
+        "testFlight": {"group": "Internal", "builds": [
+          {"version": "1.0.0", "build": 1, "commit": "97bf2d29044611bf081fc2bdbb2113e69e022958", "uploaded": "2026-12-26", "status": "testing"}
+        ]},
         "appStore": {"status": "not submitted"}
       }
     },
@@ -51,7 +53,7 @@
       "architectures": ["amd64", "arm64"],
       "languages": ["en"],
       "channels": {
-        "gitHubRelease": {"version": "0.1.0-alpha.7", "form": "command line", "status": "public"}
+        "gitHubRelease": {"version": "0.1.0-alpha.8", "form": "command line", "status": "public"}
       }
     }
   }

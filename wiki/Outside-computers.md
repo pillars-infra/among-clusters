@@ -40,8 +40,9 @@ flowchart LR
 | Phone, in the browser | Live: see your computers and take access back | [Issue #202](https://github.com/pillars-infra/among-clusters/issues/202) |
 | Windows, notification area app | Built and tested in CI, held back until it is signed | [Issue #197](https://github.com/pillars-infra/among-clusters/issues/197) |
 | Mac App Store edition | In preparation, not available yet | [Issue #194](https://github.com/pillars-infra/among-clusters/issues/194) |
+| iPhone app | In internal testing, not available to the public yet | [Issue #210](https://github.com/pillars-infra/among-clusters/issues/210) |
 
-All of these are early versions. Linux desktop, Android and iOS apps are not planned
+All of these are early versions. Linux desktop and Android apps are not planned
 with a date.
 
 ## Start on your own computer
