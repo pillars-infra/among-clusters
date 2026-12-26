@@ -13,6 +13,8 @@ default application data path.
 - [Installation and charts](Installation-and-charts)
 - [Service export and managed access](Service-export-and-managed-access)
 - [Operations and upgrades](Operations-and-upgrades)
+- [Outside computers](Outside-computers)
+- [外部电脑接入](Outside-computers.zh-CN)
 
 The product site [amocls.org](https://amocls.org) publishes these pages at
 [amocls.org/wiki](https://amocls.org/wiki/) and lists community discussions and
