@@ -201,6 +201,7 @@ struct ComputerScreen: View {
                     asking = Question(title: t("不再公开？", "Stop making it public?"), text: t("只有拿到个人链接的人还能打开。", "Only people with a personal link can still open it."),
                                       button: t("停止公开", "Stop"), action: "private", share: share.name)
                 }
+                .foregroundStyle(.red) // the icon too
             }
             if share.open {
                 Button(t("停止所有人访问", "Close for everyone"), systemImage: "hand.raised", role: .destructive) {
@@ -208,6 +209,7 @@ struct ComputerScreen: View {
                                       text: t("所有链接立刻失效，正在看的人也会断开。以后可以重新生成链接。", "Every link stops working and people watching are cut off. You can make new links later."),
                                       button: t("全部停止", "Close"), action: "close", share: share.name)
                 }
+                .foregroundStyle(.red) // the icon too
             }
         } header: {
             Text(share.name).textCase(nil).font(.headline).foregroundStyle(.primary)
