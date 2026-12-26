@@ -141,6 +141,9 @@ The script opens the finished app once with an empty private folder and prints i
 downloaded copy. For others, set `SIGN_IDENTITY` to a Developer ID certificate and
 `NOTARY_PROFILE` to credentials saved with `xcrun notarytool store-credentials`.
 
+The app's names in each language, and where each app is distributed, are in
+[`apps/distribution.json`](../apps/distribution.json): on a Mac set to Chinese it is called 柱云.
+
 ## The iPhone app
 
 Pillars for iPhone (柱云) does what the page [`/.pillars/mine`](#connect-a-computer-by-signing-in)
