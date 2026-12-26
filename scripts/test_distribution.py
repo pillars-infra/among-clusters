@@ -35,6 +35,15 @@ class Distribution(unittest.TestCase):
         self.assertIn("apps/distribution.json", script)
         self.assertEqual(re.search(r"LSMinimumSystemVersion</key><string>([\d.]+)", script)[1], RECORD["platforms"]["macOS"]["minimumSystem"])
 
+    def test_the_iphone_app_uses_the_record(self):
+        folder = ROOT / "apps/ios"
+        project = (folder / "Pillars.xcodeproj/project.pbxproj").read_text()
+        ios = RECORD["platforms"]["iOS"]
+        self.assertEqual(set(re.findall(r"PRODUCT_BUNDLE_IDENTIFIER = ([\w.]+);", project)), {RECORD["identifier"]})
+        self.assertEqual(set(re.findall(r"IPHONEOS_DEPLOYMENT_TARGET = ([\d.]+);", project)), {ios["minimumSystem"]})
+        names = {file.parent.stem: re.search(r'"CFBundleDisplayName" = "(.+)";', file.read_text())[1] for file in folder.glob("Pillars/*.lproj/InfoPlist.strings")}
+        self.assertEqual(names, {language: RECORD["names"]["app"][language] for language in ios["languages"]})
+
 
 if __name__ == "__main__":
     unittest.main()

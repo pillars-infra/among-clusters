@@ -13,7 +13,7 @@
     "platforms": ["macOS", "iOS"],
     "status": "not submitted for review",
     "countries": {"excluded": ["FR"], "chosen": false, "note": "France asks for its own encryption papers. Mainland China asks for a security assessment and an AI-generated content declaration."},
-    "encryption": {"algorithms": "standard", "own": false, "note": "TLS and QUIC from Go, not from the system. The same answer goes with every build."},
+    "encryption": {"algorithms": "standard", "own": false, "note": "The Mac app: TLS and QUIC from Go, not from the system. The same answer goes with every Mac build. The iPhone app has its own answer under platforms."},
     "testFlight": {"groups": [{"name": "Internal", "kind": "internal", "automatic": true}]}
   },
   "platforms": {
@@ -30,7 +30,10 @@
       }
     },
     "iOS": {
-      "languages": ["en", "zh-Hans"],
+      "minimumSystem": "17.0",
+      "devices": ["iPhone"],
+      "encryption": {"algorithms": "none", "own": false, "note": "Only HTTPS from the system, so the app says ITSAppUsesNonExemptEncryption = NO and no papers are asked for."},
+      "languages": ["en", "zh-Hans", "zh-Hant"],
       "channels": {
         "testFlight": {"group": "Internal", "builds": []},
         "appStore": {"status": "not submitted"}

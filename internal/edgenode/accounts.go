@@ -33,6 +33,7 @@ const (
 	connectHost        = "connect" // where page names stand in a sign-in's state; those always end in -RANDOM
 	connectLifetime    = time.Minute
 	maxConnects        = 1000
+	appReturn          = "org.amocls.pillars://signed-in" // the phone app's sign-in window waits for this
 	accountInviteTTL   = 10 * time.Minute
 	maxAccountNodes    = 200 // computers connected by account, all accounts together
 	accountShareTTL    = 7 * 24 * time.Hour
@@ -52,15 +53,18 @@ var (
 	connectSystems   = map[string]string{"darwin": "mac", "windows": "windows", "linux": "linux"}
 )
 
-// connectRequest is what the program on the computer asked for.
+// connectRequest is what the program on the computer, or the app on a phone,
+// asked for.
 type connectRequest struct {
 	Challenge, State, System string
 	Port                     int
+	App                      bool `json:",omitempty"` // the owner's phone: it sees the computers and is not one
 }
 
 // connectGrant is a finished sign-in that waits for the program to pick it up.
 type connectGrant struct {
 	account, challenge, system string
+	app                        bool
 	expires                    time.Time
 }
 
@@ -76,7 +80,8 @@ func (r *Relay) serveConnect(w http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
 	port, _ := strconv.Atoi(query.Get("port"))
 	asked := connectRequest{Challenge: query.Get("challenge"), State: query.Get("state"), System: connectSystems[query.Get("system")], Port: port}
-	if port < 1024 || port > 65535 || !connectChallenge.MatchString(asked.Challenge) || !connectState.MatchString(asked.State) {
+	asked.App = request.URL.Path == mineApp
+	if (!asked.App && (port < 1024 || port > 65535)) || !connectChallenge.MatchString(asked.Challenge) || !connectState.MatchString(asked.State) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
 		return
 	}
@@ -86,9 +91,13 @@ func (r *Relay) serveConnect(w http.ResponseWriter, request *http.Request) {
 }
 
 // answer returns the browser to the program. Every part was checked when the
-// program asked, and the host is always this same computer.
+// program asked, and the target is always this same computer or phone.
 func (c *connectRequest) answer(w http.ResponseWriter, name, value string) {
-	gateRedirect(w, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port))+"/?"+url.Values{"state": {c.State}, name: {value}}.Encode())
+	target := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)) + "/"
+	if c.App {
+		target = appReturn
+	}
+	gateRedirect(w, target+"?"+url.Values{"state": {c.State}, name: {value}}.Encode())
 }
 
 func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
@@ -147,18 +156,34 @@ func (r *Relay) keepConnect(account string, asked connectRequest) string {
 	defer r.connectMu.Unlock()
 	maps.DeleteFunc(r.connects, func(_ string, c connectGrant) bool { return !now.Before(c.expires) })
 	if len(r.connects) < maxConnects { // otherwise the code is simply not accepted
-		r.connects[string(hash)] = connectGrant{account, asked.Challenge, asked.System, now.Add(connectLifetime)}
+		r.connects[string(hash)] = connectGrant{account, asked.Challenge, asked.System, asked.App, now.Add(connectLifetime)}
 	}
 	return code
 }
 
-// serveConnectCode swaps the code for an invitation. Only programs call it, and
-// only the one that knows the verifier behind the challenge gets an answer.
+// serveConnectCode swaps the code for an invitation.
 func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
+	if granted, ok := r.takeConnect(w, request, false); ok {
+		r.replyInvitation(w, granted.account, granted.system)
+	}
+}
+
+// serveAppCode swaps the code for the same session a browser gets.
+func (r *Relay) serveAppCode(w http.ResponseWriter, request *http.Request) {
+	if granted, ok := r.takeConnect(w, request, true); ok {
+		r.owners.begin(w, granted.account, r.visitorScheme == "https")
+		reply(w, http.StatusOK, map[string]string{"account": granted.account})
+	}
+}
+
+// takeConnect spends a code. Only programs call it, and only the one that knows
+// the verifier behind the challenge gets an answer. A code for a phone never
+// connects a computer, nor the other way round.
+func (r *Relay) takeConnect(w http.ResponseWriter, request *http.Request, app bool) (connectGrant, bool) {
 	var input struct{ Code, Verifier string }
 	if !r.accountsOpen(request) || request.Header.Get("Origin") != "" || !readBody(w, request, &input) {
 		replyError(w, http.StatusBadRequest, errors.New("bad request"))
-		return
+		return connectGrant{}, false
 	}
 	key := string(hashSecret(input.Code))
 	r.connectMu.Lock()
@@ -166,11 +191,11 @@ func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
 	delete(r.connects, key)
 	r.connectMu.Unlock()
 	challenge := sha256.Sum256([]byte(input.Verifier))
-	if !ok || !r.config.now().Before(granted.expires) || granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
+	if !ok || granted.app != app || !r.config.now().Before(granted.expires) || granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
 		replyError(w, http.StatusForbidden, errors.New("the sign-in expired; try again"))
-		return
+		return connectGrant{}, false
 	}
-	r.replyInvitation(w, granted.account, granted.system)
+	return granted, true
 }
 
 func (r *Relay) replyInvitation(w http.ResponseWriter, account, system string) {
