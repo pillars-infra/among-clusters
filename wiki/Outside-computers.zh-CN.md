@@ -37,8 +37,9 @@ flowchart LR
 | 手机，用浏览器打开 | 已上线：查看自己的电脑，收回访问权 | [Issue #202](https://github.com/pillars-infra/among-clusters/issues/202) |
 | Windows 通知区域应用 | 已做好并在 CI 中测试，签名办好前不公开 | [Issue #197](https://github.com/pillars-infra/among-clusters/issues/197) |
 | Mac App Store 版 | 准备中，还不能下载 | [Issue #194](https://github.com/pillars-infra/among-clusters/issues/194) |
+| iPhone 应用 | 内部测试中，还没有公开 | [Issue #210](https://github.com/pillars-infra/among-clusters/issues/210) |
 
-以上都是早期版本。Linux 桌面、Android 和 iOS 应用没有排期。
+以上都是早期版本。Linux 桌面和 Android 应用没有排期。
 
 ## 在自己的电脑上开始
 
