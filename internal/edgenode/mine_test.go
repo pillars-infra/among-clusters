@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -164,4 +165,74 @@ func TestMyPageNeedsAVerifiedAccount(t *testing.T) {
 		t.Fatal(status)
 	}
 	_ = n
+}
+
+func TestThePhoneAppSignsIn(t *testing.T) {
+	n, gate, idp := startAccounts(t, 1)
+	verifier, challenge := deviceVerifier()
+	state := strings.Repeat("s", 20)
+	start := func(who string, verified bool) url.Values {
+		t.Helper()
+		idp.as(who, verified)
+
+		window := newBrowser(t, gate, testNetwork)
+		address := testNetwork + mineApp + "?" + url.Values{"challenge": {challenge}, "state": {state}, "switch": {""}}.Encode()
+		for range 6 {
+			client := window.client
+			if strings.HasPrefix(address, idp.URL) {
+				client = &http.Client{CheckRedirect: window.client.CheckRedirect}
+			}
+			response, err := client.Get(address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			next, err := response.Location()
+			if err != nil {
+				t.Fatal("the sign-in stopped at ", address)
+			}
+			if address = next.String(); strings.HasPrefix(address, appReturn+"?") {
+				if next.Query().Get("state") != state {
+					t.Fatal(address)
+				}
+				return next.Query()
+			}
+		}
+		t.Fatal("too many redirects")
+		return nil
+	}
+	swap := func(phone *browser, path, code, verifier string) int {
+		t.Helper()
+		status, _, _ := phone.do("POST", path, `{"code":"`+code+`","verifier":"`+verifier+`"}`, "Origin", "")
+		return status
+	}
+	phone := newBrowser(t, gate, testNetwork)
+	code := start("li.lei@example.com", true).Get("code")
+	if status := swap(phone, mineApp, code, verifier); status != 200 {
+		t.Fatal(status)
+	}
+	if status, view := phone.mine("state", `{}`); status != 200 || view.Account != "li.lei@example.com" {
+		t.Fatal(status, view)
+	}
+	thief := newBrowser(t, gate, testNetwork)
+	if status := swap(thief, mineApp, code, verifier); status != 403 {
+		t.Fatal("a code worked twice", status)
+	}
+	if status := swap(thief, mineApp, start("li.lei@example.com", true).Get("code"), "guess"); status != 403 {
+		t.Fatal("a code worked without its verifier", status)
+	}
+	// A phone's code does not connect a computer.
+	if status := swap(thief, gatePrefix+"connect", start("li.lei@example.com", true).Get("code"), verifier); status != 403 {
+		t.Fatal(status)
+	}
+	if status, _ := thief.mine("state", `{}`); status != 401 {
+		t.Fatal(status)
+	}
+	if answer := start("li.lei@example.com", false); answer.Get("error") != loginUnchecked || answer.Has("code") {
+		t.Fatal(answer)
+	}
+	n.clock.advance(signinSessionLifetime)
+	if status, _ := phone.mine("state", `{}`); status != 401 {
+		t.Fatal("the sign-in outlived its time", status)
+	}
 }

@@ -141,6 +141,24 @@ The script opens the finished app once with an empty private folder and prints i
 downloaded copy. For others, set `SIGN_IDENTITY` to a Developer ID certificate and
 `NOTARY_PROFILE` to credentials saved with `xcrun notarytool store-credentials`.
 
+## The iPhone app
+
+Pillars for iPhone (柱云) does what the page [`/.pillars/mine`](#connect-a-computer-by-signing-in)
+does, as an app: an owner sees their computers and who is watching, sends a personal link,
+and stops access. It shares nothing from the phone, because iOS stops an app soon after the
+screen locks, and it cannot offer a new service: that is decided on the computer.
+
+It signs in at `/.pillars/mine/app` in the system's sign-in window. The network returns a
+code that works once, for a minute, and only for the app that asked (PKCE). The app keeps
+the session in the keychain of that iPhone, for 12 hours like a browser.
+
+Build it on a Mac with Xcode 16 or later, for iOS 17 and later:
+
+```sh
+scripts/ios-app.sh pictures shots  # a picture of each screen, from a simulator
+scripts/ios-app.sh 1.0.0 dist      # Pillars.ipa for TestFlight; its first lines say what it needs
+```
+
 ## The Windows app
 
 Pillars for Windows is an icon in the notification area with the same menu as on a Mac,

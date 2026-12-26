@@ -14,7 +14,10 @@ import (
 // decided on the computer, so a stolen sign-in opens nothing its owner did not
 // choose to share.
 
-const minePage = gatePrefix + "mine"
+const (
+	minePage = gatePrefix + "mine"
+	mineApp  = minePage + "/app" // the phone app signs in here, then asks what the page asks
+)
 
 var errNotYours = errors.New("this computer or person is no longer in your account")
 
