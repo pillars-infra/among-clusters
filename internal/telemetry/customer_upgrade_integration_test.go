@@ -32,7 +32,7 @@ func TestCustomerAgentStrategyUpgradeOnAPIServer(t *testing.T) {
 	ns := "customer-agent-strategy-preflight"
 	run(nil, "create", "namespace", ns)
 	defer exec.Command("kubectl", append(kube, "delete", "namespace", ns, "--ignore-not-found")...).Run()
-	out, err := exec.Command("helm", "template", "customer", "../../charts/among-clusters-agent", "--namespace", ns, "--set", "clusterID=customer-a", "--set", "tenant=customer", "--set", "trustDomain=a.customer.example", "--set", "gateway.enabled=false", "--set", "image.digest=sha256:7bb692d733b106e7bddbc3d428c68625b53b180dfd6a58c051efc0ff88193814").CombinedOutput()
+	out, err := exec.Command("helm", "template", "customer", "../../charts/among-clusters-agent", "--namespace", ns, "--set", "hubEndpoint=https://hub.customer.example", "--set", "clusterID=customer-a", "--set", "tenant=customer", "--set", "trustDomain=a.customer.example", "--set", "gateway.enabled=false", "--set", "image.digest=sha256:7bb692d733b106e7bddbc3d428c68625b53b180dfd6a58c051efc0ff88193814").CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm: %v: %s", err, out)
 	}
