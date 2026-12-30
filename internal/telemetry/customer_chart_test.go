@@ -16,7 +16,7 @@ func TestCustomerOwnedHubPublication(t *testing.T) {
 	}
 	for _, mode := range []string{"default", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
-			args := []string{"template", "customer", "../../charts/among-clusters-hub", "--namespace", "customer-peering", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "hostname=hub.customer.example"}
+			args := []string{"template", "customer", "../../charts/among-clusters-hub", "--namespace", "customer-peering", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "hostname=hub.customer.example,gateway.name=public,certificate.issuer=dns"}
 			if mode == "disabled" {
 				args = append(args, "--set", "publication.enabled=false")
 			}
@@ -61,7 +61,7 @@ func TestCustomerGatewayPolicyBoundaries(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm renderer required")
 	}
-	args := []string{"template", "customer", "../../charts/among-clusters-agent", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "clusterID=customer-a", "--set", "tenant=customer", "--set", "trustDomain=a.customer.example", "--set", "gateway.peerBundleSecret=customer-bundle", "--set-json", `gateway.imports=[{"name":"peer-http","port":18080,"listen":":18080","serviceIdentity":"spiffe://b.customer.example/ns/default/service/http","expectedSPIFFEID":"spiffe://b.customer.example/cluster/b"}]`, "--set-json", `gateway.importsAllowedFrom=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"customer-apps"}}}]`, "--set-json", `gateway.exportEgress=[{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"customer-apps"}}}],"ports":[{"protocol":"TCP","port":8080}]}]`}
+	args := []string{"template", "customer", "../../charts/among-clusters-agent", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "hubEndpoint=https://hub.customer.example", "--set", "clusterID=customer-a", "--set", "tenant=customer", "--set", "trustDomain=a.customer.example", "--set", "gateway.peerBundleSecret=customer-bundle", "--set-json", `gateway.imports=[{"name":"peer-http","port":18080,"listen":":18080","serviceIdentity":"spiffe://b.customer.example/ns/default/service/http","expectedSPIFFEID":"spiffe://b.customer.example/cluster/b"}]`, "--set-json", `gateway.importsAllowedFrom=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"customer-apps"}}}]`, "--set-json", `gateway.exportEgress=[{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"customer-apps"}}}],"ports":[{"protocol":"TCP","port":8080}]}]`}
 	out, err := exec.Command("helm", args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("render: %v %s", err, out)

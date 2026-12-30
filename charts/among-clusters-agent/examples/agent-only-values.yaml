@@ -1,0 +1,9 @@
+# A cluster that only reports to your Hub: no Gateway, no listener, no managed access.
+clusterID: member-b
+tenant: member-b
+trustDomain: member-b.example.com
+hubEndpoint: https://hub.example.com
+syncInterval: 5m
+gateway: {enabled: false}
+# The address of this cluster's kubernetes Service, if policies apply before translation.
+apiServer: {cidrs: [192.0.2.20/32], port: 443}

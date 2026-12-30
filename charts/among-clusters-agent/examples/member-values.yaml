@@ -1,0 +1,7 @@
+# A cluster that joins your Hub with an Agent and a Gateway.
+clusterID: member-a
+tenant: member-a
+trustDomain: member-a.example.com
+hubEndpoint: https://hub.example.com
+# The addresses of this cluster's API servers.
+apiServer: {cidrs: [192.0.2.10/32], port: 6443}

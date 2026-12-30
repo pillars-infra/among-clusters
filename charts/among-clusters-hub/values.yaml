@@ -12,12 +12,14 @@ managedAccess:
     namespace: credential-broker
 migration:
   replaceCollaborationCRDs: false
-hostname: among-clusters.re8ch.com
+# With publication.enabled, set the public name of your Hub, your Gateway and your
+# cert-manager ClusterIssuer. Set publication.enabled=false to publish the Hub yourself.
+hostname: ""
 gateway:
-  name: re8ch-gateway-canary
+  name: ""
   namespace: kube-system
 certificate:
-  issuer: re8ch-cloudflare-dns01
+  issuer: ""
 publication:
   enabled: true
   bootstrapTarget: ""
@@ -45,3 +47,7 @@ service:
   nodePort: 0
 networkPolicy:
   enabled: true
+# Pods allowed to read the metrics port.
+metrics:
+  namespace: observability-system
+  podLabels: {app.kubernetes.io/name: vmagent}

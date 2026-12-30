@@ -53,6 +53,9 @@ API 组为 `peering.re8ch.com/v1alpha1`。命名空间级资源包括
 以及对显式打了标签的 Service 的命名空间内只读权限。网关是独立的 Pod，没有 ServiceAccount token；
 在配置公网端点和已确认的对端信任包 Secret 之前，它的 UDP 监听保持关闭。
 
+地址都要你自己填写，chart 不预设任何一个。Agent 需要 `hubEndpoint`；由 chart 发布的 Hub 需要
+`hostname`、`gateway.name` 和 `certificate.issuer`。参见[示例配置](charts/among-clusters-agent/examples)。
+
 对于只做协调的边缘集群，设置 `gateway.enabled=false`。这样只安装签名 Agent：
 它通过出站 HTTPS 发布显式注解的 Service 契约和心跳，不创建 QUIC 网关的 Deployment 和 Service。
 这种模式从不授予托管 Kubernetes 访问权限，是由 GitOps 控制的流量分发集群的首选引导方式。

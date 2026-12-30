@@ -2,10 +2,11 @@
   "$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["image","hostname","adminTokenSecret","managedAccess","migration"],
   "properties":{
     "tls":{"type":"object","additionalProperties":false,"properties":{"existingSecret":{"type":"string"}}},
+    "metrics":{"type":"object","additionalProperties":false,"required":["namespace","podLabels"],"properties":{"namespace":{"type":"string","minLength":1},"podLabels":{"type":"object","minProperties":1,"additionalProperties":{"type":"string"}}}},
     "networkPolicy":{"type":"object","additionalProperties":false,"properties":{"enabled":{"type":"boolean"}}},
     "service":{"type":"object","additionalProperties":false,"properties":{"type":{"enum":["ClusterIP","NodePort"]},"port":{"type":"integer","minimum":1,"maximum":65535},"nodePort":{"type":"integer","minimum":0,"maximum":32767}}},
     "image":{"type":"object","required":["repository","digest"],"properties":{"repository":{"type":"string"},"digest":{"type":"string","pattern":"^(sha256:[a-f0-9]{64})?$"}}},
-    "hostname":{"type":"string","pattern":"^[a-z0-9.-]+$"},"adminTokenSecret":{"type":"string","minLength":1},
+    "hostname":{"type":"string","pattern":"^[a-z0-9.-]*$"},"adminTokenSecret":{"type":"string","minLength":1},
     "reconcileInterval":{"type":"string","pattern":"^([1-9][0-9]*)(s|m|h)$"},
     "replicaCount":{"type":"integer","minimum":1},
     "nodeSelector":{"type":"object","additionalProperties":{"type":"string"}},
