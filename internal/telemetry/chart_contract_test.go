@@ -17,7 +17,7 @@ func TestChartPrivateMetricsAndSentryEgress(t *testing.T) {
 		t.Skip("helm renderer not installed; CI invokes this test after setup-helm")
 	}
 	for _, enabled := range []bool{false, true} {
-		args := []string{"template", "contract", "../../charts/among-clusters-hub", "--namespace", "among-clusters", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "managedAccess.enabled=true", "--set", "ciliumPolicy.enabled=true"}
+		args := []string{"template", "contract", "../../charts/among-clusters-hub", "--namespace", "among-clusters", "--set", "image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--set", "hostname=hub.example.com,gateway.name=public,certificate.issuer=dns", "--set", "managedAccess.enabled=true", "--set", "ciliumPolicy.enabled=true"}
 		if enabled {
 			args = append(args, "--set", "sentry.enabled=true", "--set", "sentry.dsn=https://public@example.invalid/1", "--set", "sentry.release=among-clusters@0123456789abcdef0123456789abcdef01234567")
 		}
@@ -114,7 +114,7 @@ func TestChartPrivateMetricsAndSentryEgress(t *testing.T) {
 						peer := peers[0].(map[string]any)
 						ns := peer["namespaceSelector"].(map[string]any)["matchLabels"].(map[string]any)
 						pods := peer["podSelector"].(map[string]any)["matchLabels"].(map[string]any)
-						if ns["kubernetes.io/metadata.name"] != "observability-system" || pods["app.kubernetes.io/name"] != "vmagent" || pods["app.kubernetes.io/instance"] != "re8ch" {
+						if ns["kubernetes.io/metadata.name"] != "observability-system" || len(pods) != 1 || pods["app.kubernetes.io/name"] != "vmagent" {
 							t.Fatal("metrics ingress not exact scraper")
 						}
 					}

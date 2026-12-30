@@ -68,6 +68,10 @@ Services. The Gateway is a separate pod with no service-account token; its UDP
 listener is off until a public endpoint and a confirmed peer-bundle Secret are
 configured.
 
+Set the addresses yourself; none is assumed. The Agent needs `hubEndpoint`, and a Hub
+published by the chart needs `hostname`, `gateway.name` and `certificate.issuer`. See the
+[example values](charts/among-clusters-agent/examples).
+
 For coordination-only edge clusters, set `gateway.enabled=false`. This installs
 only the signing Agent: it publishes explicitly annotated Service contracts and
 heartbeats over outbound HTTPS, while omitting the QUIC Gateway Deployment and

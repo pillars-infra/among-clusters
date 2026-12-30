@@ -1,7 +1,8 @@
 clusterID: ""
 tenant: ""
 trustDomain: ""
-hubEndpoint: https://among-clusters.re8ch.com
+# Your Hub, for example https://hub.example.com. Required: the Agent sends its invitation there.
+hubEndpoint: ""
 syncInterval: 60s
 image:
   repository: ghcr.io/pillars-infra/among-clusters

@@ -16,12 +16,13 @@ jobs:
       - name: Lint and render all charts
         run: |
           digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-          helm lint charts/among-clusters-hub --set image.digest=$digest
-          helm template hub charts/among-clusters-hub --set image.digest=$digest >/tmp/hub.yaml
-          helm template hub-managed charts/among-clusters-hub --namespace among-clusters --set image.digest=$digest --set managedAccess.enabled=true >/tmp/hub-managed.yaml
+          python3 scripts/test_neutral_charts.py
+          helm lint charts/among-clusters-hub --set hostname=hub.example.com,gateway.name=public,certificate.issuer=dns --set image.digest=$digest
+          helm template hub charts/among-clusters-hub --set hostname=hub.example.com,gateway.name=public,certificate.issuer=dns --set image.digest=$digest >/tmp/hub.yaml
+          helm template hub-managed charts/among-clusters-hub --set hostname=hub.example.com,gateway.name=public,certificate.issuer=dns --namespace among-clusters --set image.digest=$digest --set managedAccess.enabled=true >/tmp/hub-managed.yaml
           if grep -q '^kind: Namespace$' /tmp/hub-managed.yaml; then exit 1; fi
-          helm lint charts/among-clusters-agent --set clusterID=test --set tenant=test --set trustDomain=test.example --set image.digest=$digest
-          helm template agent charts/among-clusters-agent --set clusterID=test --set tenant=test --set trustDomain=test.example --set image.digest=$digest >/tmp/agent.yaml
+          helm lint charts/among-clusters-agent --set hubEndpoint=https://hub.example --set clusterID=test --set tenant=test --set trustDomain=test.example --set image.digest=$digest
+          helm template agent charts/among-clusters-agent --set hubEndpoint=https://hub.example --set clusterID=test --set tenant=test --set trustDomain=test.example --set image.digest=$digest >/tmp/agent.yaml
           helm template agent-managed charts/among-clusters-agent --namespace tenant --set clusterID=test --set tenant=test --set trustDomain=test.example --set hubEndpoint=https://hub.example --set image.digest=$digest --set gateway.peerBundleSecret=peer --set managedAccess.enabled=true --set managedAccess.brokerEndpoint=https://hub.example/broker >/tmp/agent-managed.yaml
           helm lint charts/among-clusters-headlamp --set headlamp.pluginsPVC.existingClaim=plugins
           helm template headlamp charts/among-clusters-headlamp --set headlamp.pluginsPVC.existingClaim=plugins >/tmp/headlamp.yaml
@@ -49,7 +50,7 @@ jobs:
           jq -e --arg image "ghcr.io/example/relay@$digest" '.release == "node-v0.0.1-test.1" and .images.relay == $image and (.files | length) == 2' /tmp/release/delivery-manifest.json
           helm template relay /tmp/release/edge-node-0.0.1-test.1.tgz --set trustDomain=pages.edge-node.internal,machine.name=node-a,machine.address=192.0.2.1 | grep "image: ghcr.io/example/relay@$digest"
           helm dependency build charts/among-clusters
-          helm lint charts/among-clusters --set agent.enabled=true --set among-clusters-agent.clusterID=test --set among-clusters-agent.tenant=test --set among-clusters-agent.trustDomain=test.example --set among-clusters-agent.image.digest=$digest
+          helm lint charts/among-clusters --set agent.enabled=true --set among-clusters-agent.hubEndpoint=https://hub.example --set among-clusters-agent.clusterID=test --set among-clusters-agent.tenant=test --set among-clusters-agent.trustDomain=test.example --set among-clusters-agent.image.digest=$digest
       - name: Verify private metrics and Sentry egress render contracts
         run: go test ./internal/telemetry -run TestChartPrivateMetricsAndSentryEgress -count=1
       - name: Enforce sovereign API and least privilege

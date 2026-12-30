@@ -29,7 +29,7 @@ spec:
             {{- if .Values.hubTLS.caSecret }}
             - {name: HUB_CA_FILE, value: /hub-ca/ca.crt}
             {{- end }}
-            - {name: HUB_ENDPOINT, value: "{{ .Values.hubEndpoint }}"}
+            - {name: HUB_ENDPOINT, value: {{ required "hubEndpoint is required: the https:// address of your own Hub" .Values.hubEndpoint | quote }}}
             - {name: SYNC_INTERVAL, value: {{ .Values.syncInterval | quote }}}
             - {name: IDENTITY_SECRET, value: "{{ .Values.identitySecret }}"}
             - name: POD_NAMESPACE

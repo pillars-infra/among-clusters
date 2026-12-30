@@ -11,9 +11,10 @@ spec:
             - {port: "8080", protocol: TCP}
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: observability-system
-            k8s:app.kubernetes.io/name: vmagent
-            k8s:app.kubernetes.io/instance: re8ch
+            k8s:io.kubernetes.pod.namespace: {{ .Values.metrics.namespace | quote }}
+            {{- range $key, $value := .Values.metrics.podLabels }}
+            k8s:{{ $key }}: {{ $value | quote }}
+            {{- end }}
       toPorts:
         - ports: [{port: "9090", protocol: TCP}]
   egress:

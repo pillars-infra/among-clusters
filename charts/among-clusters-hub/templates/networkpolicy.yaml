@@ -13,8 +13,8 @@ spec:
         {{- end }}
       ports: [{protocol: TCP, port: 8080}]
     - from:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability-system}}
-          podSelector: {matchLabels: {app.kubernetes.io/name: vmagent, app.kubernetes.io/instance: re8ch}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.metrics.namespace | quote }}}}
+          podSelector: {matchLabels: {{ toJson .Values.metrics.podLabels }}}
       ports: [{protocol: TCP, port: 9090}]
   egress:
     - to:
