@@ -29,6 +29,8 @@ const (
 	loginHost      = "login" // page names always end in -RANDOM, so none is called this
 	loginAttempt   = 10 * time.Minute
 	loginLifetime  = 12 * time.Hour
+	promptAccount  = "select_account"
+	promptLogin    = "login"
 	maxLoginsKept  = 5 // browsers per person; signing in on one more ends the oldest
 	providerLimit  = 10 * time.Second
 	probeLimit     = 3 * time.Second  // how long people wait before the backup takes over
@@ -36,6 +38,7 @@ const (
 	loginRefused   = "refused"        // signed in, but not on the list
 	loginFailed    = "failed"
 	loginUnchecked = "unverified" // the provider does not vouch for the address
+	loginTaken     = "taken"      // the address has the account of somebody else
 )
 
 // LoginConfig names the OpenID Connect provider. It is off without an issuer.
@@ -157,6 +160,7 @@ func validEmail(value string) (string, error) {
 type attempt struct {
 	State, Nonce, Verifier string
 	Backup                 bool            // which provider was asked
+	Prompt                 string          `json:",omitempty"` // how it was told to ask which account
 	Connect                *connectRequest `json:",omitempty"` // set when a computer asked, not a page
 	Device                 string          `json:",omitempty"` // the code of a computer without a screen
 	Mine                   bool            `json:",omitempty"` // an owner opens the list of their computers
@@ -255,13 +259,31 @@ func (r *Relay) loginAddress(w http.ResponseWriter, who string, started attempt,
 	state := who + "." + random
 	started.State = state
 	started.Nonce, started.Verifier, started.Backup = nonce, oauth2.GenerateVerifier(), backup
+	if query.Has("switch") {
+		started.Prompt = promptAccount
+	}
 	raw, _ := json.Marshal(started)
 	r.setGateCookie(w, r.attemptCookie(), base64.RawURLEncoding.EncodeToString(raw), loginAttempt)
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(started.Verifier)}
-	if query.Has("switch") {
-		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+	if started.Prompt != "" {
+		options = append(options, oauth2.SetAuthURLParam("prompt", started.Prompt))
 	}
 	return config.AuthCodeURL(state, options...), true
+}
+
+// askAgain handles providers that refuse to offer a choice of accounts. Asking
+// people to sign in anew serves the same purpose. It is not the first choice,
+// because other providers refuse that one.
+func (r *Relay) askAgain(w http.ResponseWriter, who string, started attempt, query url.Values) bool {
+	if started.Prompt != promptAccount || query.Get("error") != "invalid_request" {
+		return false
+	}
+	started.Prompt = promptLogin
+	again := url.Values{}
+	if started.Backup {
+		again.Set("backup", "1")
+	}
+	return r.beginLogin(w, who, started, again)
 }
 
 // serveLoginCallback only passes the answer on. The page it goes to is served by
@@ -279,7 +301,7 @@ func (r *Relay) serveLoginCallback(w http.ResponseWriter, request *http.Request)
 		explain(w, request, http.StatusNotFound, "closed")
 		return
 	}
-	pass := url.Values{"state": {query.Get("state")}, "code": {query.Get("code")}}
+	pass := url.Values{"state": {query.Get("state")}, "code": {query.Get("code")}, "error": {clip(query.Get("error"))}}
 	if request.URL.Path == gatePrefix+backupCallback {
 		pass.Set("backup", "1")
 	}
@@ -295,7 +317,11 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 	// address of a page that stays open.
 	host, query := r.pageName(request), request.URL.Query()
 	started := r.takeAttempt(w, request)
-	if !started.matches(query.Get("state")) || !strings.HasPrefix(started.State, host+".") || query.Get("code") == "" || started.Backup != query.Has("backup") {
+	ours := started.matches(query.Get("state")) && strings.HasPrefix(started.State, host+".") && started.Backup == query.Has("backup")
+	if ours && r.askAgain(w, host, started, query) {
+		return
+	}
+	if !ours || query.Get("code") == "" {
 		endLogin(w, loginFailed)
 		return
 	}
@@ -307,21 +333,21 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 		}
 		browser += ", backup provider"
 	}
-	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
+	who, err := login.redeem(request.Context(), query.Get("code"), started)
 	if err != nil {
 		r.config.Log.Warn("a sign-in failed", "error", err)
 		endLogin(w, loginFailed)
 		return
 	}
-	if !verified {
+	if !who.verified {
 		endLogin(w, loginUnchecked)
 		return
 	}
-	person, session, err := r.store.openLogin(host, email, browser)
+	person, session, err := r.store.openLogin(host, who.email, browser)
 	switch {
 	case errors.Is(err, errNotInvited):
 		if _, grant, ok := r.store.findVisitor(host, func(visitor) bool { return true }); ok {
-			r.record(byVisitor, email, "login-refused", grant.Node, grant.Share, browser)
+			r.record(byVisitor, who.email, "login-refused", grant.Node, grant.Share, browser)
 		}
 		endLogin(w, loginRefused)
 	case err != nil:
@@ -334,12 +360,19 @@ func (r *Relay) serveLoginFinish(w http.ResponseWriter, request *http.Request) {
 	}
 }
 
-func (l *loginProvider) redeem(ctx context.Context, code string, started attempt) (email string, verified bool, err error) {
+// identity is whom a provider vouches for. Issuer and subject name the person for
+// good; an email address can be given to somebody else later.
+type identity struct {
+	issuer, subject, email string
+	verified               bool
+}
+
+func (l *loginProvider) redeem(ctx context.Context, code string, started attempt) (who identity, err error) {
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, l.client), providerLimit)
 	defer cancel()
 	provider, config, err := l.discover()
 	if err != nil {
-		return "", false, err
+		return who, err
 	}
 	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(started.Verifier))
 	if err != nil {
@@ -347,28 +380,42 @@ func (l *loginProvider) redeem(ctx context.Context, code string, started attempt
 		if errors.As(err, &refused) {
 			err = fmt.Errorf("the provider refused the code: %s", clip(refused.ErrorCode))
 		}
-		return "", false, err
+		return who, err
 	}
 	raw, ok := token.Extra("id_token").(string)
 	if !ok {
-		return "", false, errors.New("the provider sent no ID token")
+		return who, errors.New("the provider sent no ID token")
 	}
-	identity, err := provider.Verifier(&oidc.Config{ClientID: l.config.ClientID}).Verify(ctx, raw)
+	proof, err := provider.Verifier(&oidc.Config{ClientID: l.config.ClientID}).Verify(ctx, raw)
 	if err != nil {
-		return "", false, err
+		return who, err
 	}
-	if identity.Nonce != started.Nonce {
-		return "", false, errors.New("the ID token belongs to another sign-in")
+	if proof.Subject == "" {
+		return who, errors.New("the ID token names nobody")
+	}
+	if proof.Nonce != started.Nonce {
+		return who, errors.New("the ID token belongs to another sign-in")
 	}
 	var claims struct {
 		Email    string `json:"email"`
 		Verified bool   `json:"email_verified"`
 	}
-	if err = identity.Claims(&claims); err != nil {
-		return "", false, err
+	if err = proof.Claims(&claims); err != nil {
+		return who, err
 	}
-	email, err = validEmail(claims.Email)
-	return email, claims.Verified && err == nil, nil
+	// Many providers leave the address out of the ID token and give it only here.
+	if claims.Email == "" && provider.UserInfoEndpoint() != "" {
+		info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+		if err != nil {
+			return who, fmt.Errorf("the provider did not say who signed in: %w", err)
+		}
+		if info.Subject != proof.Subject {
+			return who, errors.New("the provider described somebody else")
+		}
+		claims.Email, claims.Verified = info.Email, info.EmailVerified
+	}
+	email, err := validEmail(claims.Email)
+	return identity{proof.Issuer, proof.Subject, email, claims.Verified && err == nil}, nil
 }
 
 var errNotInvited = errors.New("this account is not on the list")

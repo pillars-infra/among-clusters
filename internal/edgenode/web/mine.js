@@ -3,7 +3,8 @@
 "use strict";
 {
   const { h, t, dialog, ago, left } = Pillars;
-  const root = document.querySelector("#app"), call = (action, body) => Pillars.call(`/.pillars/mine/${action}`, body);
+  const root = document.querySelector("#app"), site = Pillars.site, call = site ? site.call : (action, body) => Pillars.call(`/.pillars/mine/${action}`, body);
+  // site is set where a website shows this page for a network elsewhere.
   let arrived = root.dataset.state, view;
   const run = async (action, body, done) => { await call(action, body); Pillars.toast(done); view.refresh(); };
   const names = { darwin: "Mac", windows: "Windows", linux: "Linux" };
@@ -54,11 +55,11 @@
     h("button", { type: "button", className: "plain", "data-key": `remove-${computer.name}`, onclick: () => confirm(t(`移除 ${computer.name}？`, `Remove ${computer.name}?`), t("适合电脑丢失或不再使用的情况。它会立刻断开，全部链接失效。再次接入需要在那台电脑上重新登录。", "For a computer that is lost or no longer used. It is disconnected at once and every link stops working. To return, sign in on that computer again."), t("移除电脑", "Remove computer"), () => run("remove-computer", { node: computer.name }, t("已移除", "Removed"))) }, t("移除这台电脑", "Remove this computer")));
 
   const signedOut = () => {
-    const [title, text] = { failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。", "Please try again.")], unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("请先在账户里完成邮箱验证，再回来登录。", "Verify it in your account, then sign in again.")] }[arrived] ||
+    const [title, text] = { failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。", "Please try again.")], taken: [t("这个邮箱已经属于另一个账户", "This email address belongs to another account"), t("请联系网络管理员。", "Ask the network operator.")], unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("请先在账户里完成邮箱验证，再回来登录。", "Verify it in your account, then sign in again.")] }[site ? site.arrived() : arrived] ||
       [t("我的 Pillars", "My Pillars"), t("看看你的电脑在不在线、谁正在看，给别人发链接，或者随时停止访问。", "See whether your computers are online and who is viewing, send links, or stop access at any time.")];
     return h("main", { className: "center" }, h("div", { className: "corner" }, Pillars.languageButton(() => view.redraw())), h("h1", {}, title), h("p", {}, text),
-      h("button", { type: "button", className: "main", "data-key": "signin", onclick: signIn }, t("用账户登录", "Sign in")),
-      h("a", { href: "/.pillars/device" }, t("输入电脑上显示的代码", "Enter a code shown on a computer")));
+      site ? site.chooser(() => view.redraw()) : [h("button", { type: "button", className: "main", "data-key": "signin", onclick: signIn }, t("用账户登录", "Sign in")),
+        h("a", { href: "/.pillars/device" }, t("输入电脑上显示的代码", "Enter a code shown on a computer"))]);
   };
   const draw = (state, problem) => {
     if (problem?.status === 401) return root.replaceChildren(signedOut());
@@ -69,12 +70,12 @@
         h("button", { type: "button", "data-key": "signout", onclick: async () => { arrived = ""; await call("signout").catch(() => {}); view.refresh(); } }, t("退出登录", "Sign out"))))),
       h("main", { className: "page narrow" }, h("div", { className: "stack" },
         h("h1", {}, watching ? t(`${watching} 人正在看你分享的内容`, watching === 1 ? "1 person is viewing what you share" : `${watching} people are viewing what you share`) : t("现在没有人在看", "Nobody is viewing now")),
-        h("p", { className: "quiet small" }, t(`${state.account} · 已接入 ${state.computers.length} 台，最多 ${state.limit} 台`, `${state.account} · ${state.computers.length} of ${state.limit} computers connected`)),
+        h("p", { className: "quiet small" }, t(`${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · 已接入 ${state.computers.length} 台，最多 ${state.limit} 台`, `${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · ${state.computers.length} of ${state.limit} computers connected`)),
         problem && h("p", { className: "note warn", role: "alert" }, t("暂时连不上，下面可能不是最新情况。", "Cannot reach the network. What you see may be out of date.")),
         state.computers.map(computerView),
         !state.computers.length && h("div", { className: "empty" }, h("p", {}, t("还没有接入电脑。在电脑上安装 Pillars，用同一个账户登录，它就会出现在这里。", "No computers yet. Install Pillars on a computer and sign in with the same account, and it appears here."))),
-        h("a", { href: "/.pillars/device" }, t("输入电脑上显示的代码", "Enter a code shown on a computer")))));
+        h("a", { href: `${site ? site.network() : ""}/.pillars/device` }, t("输入电脑上显示的代码", "Enter a code shown on a computer")))));
   };
-  if (location.pathname !== "/.pillars/mine") history.replaceState(null, "", "/.pillars/mine");
+  if (!site && location.pathname !== "/.pillars/mine") history.replaceState(null, "", "/.pillars/mine");
   view = Pillars.watch(root, () => call("state"), draw, 5000);
 }
