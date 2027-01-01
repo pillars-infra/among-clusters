@@ -63,6 +63,7 @@ type relayState struct {
 	Visitors     map[string]visitor      `json:"visitors,omitempty"` // by visitor ID
 	Paused       bool                    `json:"paused,omitempty"`
 	Blocked      map[string]bool         `json:"blocked,omitempty"` // accounts that may not connect computers
+	Owners       map[string]owner        `json:"owners,omitempty"`  // who is behind an account, by account
 }
 
 // store is the single writer of the relay's durable decisions.

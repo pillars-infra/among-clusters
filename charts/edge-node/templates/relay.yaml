@@ -9,6 +9,7 @@
 {{- if and $login.issuer (not $login.clientID) }}{{ fail "pages.login needs clientID" }}{{ end }}
 {{- if and $login.backupIssuer (not (and $login.issuer $login.backupClientID $login.existingSecret)) }}{{ fail "pages.login.backupIssuer needs issuer, backupClientID and existingSecret" }}{{ end }}
 {{- if and $login.accountComputers (not $login.issuer) }}{{ fail "pages.login.accountComputers needs issuer" }}{{ end }}
+{{- if and $login.sites (not $login.accountComputers) }}{{ fail "pages.login.sites needs accountComputers" }}{{ end }}
 {{- $selector := dict "app.kubernetes.io/name" "edge-node" "app.kubernetes.io/instance" .Release.Name }}
 {{- $labels := merge (dict "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "among-clusters") $selector }}
 {{- $name := printf "%s-relay" .Release.Name | trunc 63 | trimSuffix "-" }}
@@ -139,6 +140,9 @@ spec:
             - --login-issuer={{ $login.issuer }}
             - --login-client-id={{ $login.clientID }}
             - --account-computers={{ $login.accountComputers }}
+            {{- range $login.sites }}
+            - --site={{ . }}
+            {{- end }}
             {{- end }}
             {{- if $login.backupIssuer }}
             - --login-backup-issuer={{ $login.backupIssuer }}

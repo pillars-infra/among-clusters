@@ -8,3 +8,4 @@ ui/headlamp-plugin/*.tar.gz
 charts/among-clusters/charts/
 cmd/pillars/*.syso
 __pycache__/
+site/test/node_modules/

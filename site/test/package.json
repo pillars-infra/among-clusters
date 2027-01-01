@@ -1,0 +1,7 @@
+{
+  "name": "pillars-site-test",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-timeout=180000" },
+  "dependencies": { "oidc-provider": "9.16.4", "playwright-core": "1.63.0" }
+}

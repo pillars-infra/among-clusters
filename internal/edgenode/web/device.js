@@ -13,6 +13,7 @@
       done: [t("登录好了", "Signed in"), t("请回到那台电脑，它会显示接入结果。在你选出服务之前，不会分享任何东西。", "Go back to that computer to see the result. Nothing is shared until you pick a service.")],
       gone: [t("代码已经失效", "The code expired"), t("请在那台电脑上重新运行 among-node login。", "Run among-node login on that computer again.")],
       unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("请先在账户里完成邮箱验证，再在那台电脑上重新运行 among-node login。", "Verify it in your account, then run among-node login on that computer again.")],
+      taken: [t("这个邮箱已经属于另一个账户", "This email address belongs to another account"), t("请联系网络管理员。", "Ask the network operator.")],
       failed: [t("登录没有完成", "Sign-in did not finish"), t("请重新输入代码再试一次。", "Enter the code to try again.")],
       trouble: [t("暂时连不上", "Cannot reach the network"), t("请稍后再试。", "Try again in a moment.")],
     }[state];
