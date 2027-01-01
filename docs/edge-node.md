@@ -469,8 +469,15 @@ node-relay serve ... --public-endpoint relay.example:8444 \
   WebSockets on. Without a domain, `http://IP:PORT` works too: the traffic inside is
   encrypted and authenticated either way, and a proxy that opens the outer connection
   cannot read it. Networks that inspect traffic may allow only `https`.
-- A computer tries the direct address first, and again after each lost connection. A
-  working fallback connection is not switched back while it lasts.
+- A computer tries the direct address first, and again after each lost connection.
+- On the fallback it also looks for a direct connection: first after a minute, then less
+  and less often, up to every half hour. It moves only after the direct connection
+  answered five times in a row. Visits that are open at that moment finish on the
+  fallback; new ones take the direct connection.
+- If that direct connection breaks within ten minutes, the computer returns to the
+  fallback and waits twice as long before it looks again.
+- Moving needs this version on both the relay and the computer. With an older one on
+  either side, a fallback connection stays in use until it breaks, as before.
 - Computers behind a company proxy use `HTTPS_PROXY`, or `HTTP_PROXY` for an `http`
   address. They do not read the proxy from system settings.
 - Computers that joined earlier learn the new address the next time they connect, if
