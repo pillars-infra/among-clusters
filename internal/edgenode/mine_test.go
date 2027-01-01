@@ -103,7 +103,7 @@ func TestOwnerSeesAndClosesFromAPhone(t *testing.T) {
 		}
 		switch event.Kind {
 		case "visit":
-			if visits++; event.Share != "web" || event.Status != 200 || event.Who == "" || event.Millis <= 0 {
+			if visits++; event.Share != "web" || event.Status != 200 || event.Who == "" || event.Millis < 0 { // the clock of Windows is too coarse for a local request
 				t.Fatal(event)
 			}
 		case "report":
