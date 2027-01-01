@@ -85,6 +85,8 @@ test('one website, any identity service, only your own computers', async (t) => 
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
   const pages = new Map(readdirSync(join(work, 'site/my')).map((name) => [`/my/${name}`, { type: types[extname(name)], body: readFileSync(join(work, 'site/my', name)) }]));
   pages.set('/my/', pages.get('/my/index.html'));
+  // Any other page of the same website: it only loads session.js.
+  pages.set('/news', { type: 'text/html', body: '<!doctype html><p id="who"></p><button>Leave</button><script src="/my/session.js"></script><script>const show = (s) => { who.textContent = s ? s.account : "nobody"; }; PillarsSession.ready.then(() => show(PillarsSession.get())); PillarsSession.watch(show); document.querySelector("button").onclick = async () => { window.left = await PillarsSession.signOut(); };</script>' });
   await listen((request, response) => {
     requests.push(request.url);
     const page = pages.get(request.url.split('?')[0]);
@@ -131,7 +133,7 @@ test('one website, any identity service, only your own computers', async (t) => 
   await seen(await signIn(second, 'mallory'), otherComputer, [annsComputer, bobsComputer]);
 
   await t.test('the website learns nothing and keeps nothing', async () => {
-    assert.ok(requests.every((url) => /^\/my\/([a-z]+\.(js|css))?$/.test(url)), requests.join());
+    assert.ok(requests.every((url) => /^\/(news|my\/([a-z]+\.(js|css))?)$/.test(url)), requests.join());
     // Cookies do not tell ports apart: names with _ belong to the identity service.
     assert.deepEqual((await ann.context().cookies(website)).filter(({ name }) => !name.startsWith('_')), []);
     assert.deepEqual(await ann.evaluate(() => Object.keys(localStorage).sort()), ['pillars-language', 'pillars-network']);
@@ -161,11 +163,73 @@ test('one website, any identity service, only your own computers', async (t) => 
     await page.getByText(`--site ${website}`).waitFor();
   });
 
-  await t.test('signing out ends the session at the network', async () => {
+  const nobody = async (page) => {
+    await page.getByLabel('Sign-in address of your network').waitFor();
+    assert.equal(await page.getByText(annsComputer).count(), 0);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('pillars-session')), null);
+  };
+  const who = (page, text) => page.locator('#who', { hasText: text }).waitFor();
+
+  await t.test('every page and every tab knows who is signed in, and signing out on one ends it on all', async () => {
+    const mine = await signIn(first, 'ann'), context = mine.context();
+    await seen(mine, annsComputer, []);
+    const tab = await context.newPage(), news = await context.newPage();
+    await tab.goto(website);
+    await seen(tab, annsComputer, []);
+    await news.goto('http://localhost:4190/news');
+    await who(news, 'ann@example.com');
+    // This tab goes on to another page, and comes back with the back button below.
+    await tab.goto('http://localhost:4190/news');
+    await who(tab, 'ann@example.com');
+    const secret = await news.evaluate(() => PillarsSession.get().secret);
+    await news.getByRole('button', { name: 'Leave' }).click();
+    for (const page of [news, tab]) await who(page, 'nobody');
+    await nobody(mine);
+    await tab.goBack();
+    await nobody(tab);
+    await mine.reload();
+    await nobody(mine);
+    const late = await context.newPage();
+    await late.goto(website);
+    await nobody(late);
+    await news.waitForFunction(() => window.left);
+    assert.equal(await news.evaluate(() => window.left.told), true);
+    assert.equal(await news.evaluate(async ([to, bearer]) => (await fetch(`${to}/.pillars/mine/state`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` } })).status, [first, secret]), 401);
+    // A session that somebody put back by hand, as a duplicated tab would.
+    await late.evaluate((bearer) => sessionStorage.setItem('pillars-session', JSON.stringify({ network: 'http://login.localhost:4181', secret: bearer, since: 1, expiresAt: '2999-01-01T00:00:00Z' })), secret);
+    await late.reload();
+    await nobody(late);
+  });
+
+  await t.test('closing the last tab forgets the session', async () => {
+    const mine = await signIn(first, 'ann'), context = mine.context();
+    await seen(mine, annsComputer, []);
+    await mine.close();
+    const page = await context.newPage();
+    await page.goto(website);
+    await nobody(page);
+  });
+
+  await t.test('signing out works here while the network does not answer, and says so', async () => {
+    const mine = await signIn(first, 'ann');
+    await seen(mine, annsComputer, []);
+    await mine.context().route(`${first}/**`, (route) => route.abort());
+    await mine.getByRole('button', { name: 'Sign out' }).click();
+    await mine.getByText('the network did not answer').waitFor();
+    await nobody(mine);
+  });
+
+  await t.test('signing out ends the session at the network, and offers to leave the identity service', async () => {
     const secret = await ann.evaluate(() => JSON.parse(sessionStorage.getItem('pillars-session')).secret);
     await ann.getByRole('button', { name: 'Sign out' }).click();
-    await ann.getByLabel('Sign-in address of your network').waitFor();
+    await ann.getByText('The session has ended in every tab.').waitFor();
+    await nobody(ann);
+    if (shots) await ann.screenshot({ path: join(shots, 'left.png') });
     const status = await ann.evaluate(async ([to, bearer]) => (await fetch(`${to}/.pillars/mine/state`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` } })).status, [first, secret]);
     assert.equal(status, 401);
+    await ann.getByRole('link', { name: 'Sign out there too' }).click();
+    await ann.waitForURL('http://localhost:4191/session/end?client_id=my-relay');
+    await ann.getByRole('button', { name: 'Yes, sign me out' }).click();
+    await ann.waitForURL('http://localhost:4191/session/end/success*');
   });
 });

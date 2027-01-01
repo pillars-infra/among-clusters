@@ -102,6 +102,29 @@ func (l *loginProvider) discover() (*oidc.Provider, *oauth2.Config, error) {
 		RedirectURL: l.callback, Scopes: []string{oidc.ScopeOpenID, "email"}}, nil
 }
 
+// signOutPage is where people end their session at the provider itself (OpenID
+// Connect RP-Initiated Logout); empty if the provider names no such page.
+func (l *loginProvider) signOutPage() string {
+	found, _, err := l.discover()
+	if err != nil {
+		return ""
+	}
+	var named struct {
+		Page string `json:"end_session_endpoint"`
+	}
+	page := &url.URL{}
+	if err = found.Claims(&named); err == nil {
+		page, err = url.Parse(named.Page)
+	}
+	if err != nil || page.Host == "" {
+		return ""
+	}
+	query := page.Query()
+	query.Set("client_id", l.config.ClientID)
+	page.RawQuery = query.Encode()
+	return page.String()
+}
+
 // answers asks whether the provider is up. Unlike discover it does not rely on
 // what was learned earlier, because an outage starts after that.
 func (l *loginProvider) answers(now time.Time) error {

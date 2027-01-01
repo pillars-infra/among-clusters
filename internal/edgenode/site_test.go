@@ -166,8 +166,8 @@ func TestWebsiteAsksBeforeSendingPeople(t *testing.T) {
 	n, gate, idp := startSite(t)
 	page := newBrowser(t, gate, testNetwork)
 	about := func(site string) (answer struct {
-		Site     bool
-		Provider string
+		Site                      bool
+		Provider, ProviderSignOut string
 	}) {
 		_, body, header := page.do("GET", minePage+"/about?site="+url.QueryEscape(site), "")
 		if header.Get("Access-Control-Allow-Origin") != "*" || json.Unmarshal([]byte(body), &answer) != nil {
@@ -175,7 +175,7 @@ func TestWebsiteAsksBeforeSendingPeople(t *testing.T) {
 		}
 		return answer
 	}
-	if yes, no := about(testSite), about("https://evil.example/"); !yes.Site || no.Site || yes.Provider != idp.URL {
+	if yes, no := about(testSite), about("https://evil.example/"); !yes.Site || no.Site || yes.Provider != idp.URL || !strings.HasPrefix(yes.ProviderSignOut, idp.URL+"/end?client_id=") || !strings.HasSuffix(yes.ProviderSignOut, "&from=relay") {
 		t.Fatal(yes, no)
 	}
 	for origin, want := range map[string]int{"https://site.example": 204, "https://evil.example": 404} {

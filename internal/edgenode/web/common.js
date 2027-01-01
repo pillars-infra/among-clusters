@@ -151,6 +151,7 @@ const Pillars = {};
       // The minute is included so that "3 min left" stays right.
       const seen = JSON.stringify([rest, Math.floor(Date.now() / 60000), problem?.message]);
       if (seen !== last) { last = seen; redraw(); }
+      clearTimeout(timer); // another refresh may have run meanwhile
       timer = setTimeout(refresh, document.hidden ? every * 5 : every);
     };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

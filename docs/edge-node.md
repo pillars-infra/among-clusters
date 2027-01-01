@@ -263,11 +263,18 @@ people `https://pillars.example.com/my/#network=login.share.example`, which fill
 
 - The provider needs no change. It knows only the relay's return address, never the website.
 - The website gets a code that works once, for a minute, and only for the page that asked (PKCE).
-  It swaps the code for a session of 12 hours, which ends with the browser tab. The provider's
-  tokens stay in the relay.
+  It swaps the code for a session of 12 hours. Open tabs of the website share it in memory and
+  nothing of it is written to disk, so it ends with the last tab. The provider's tokens stay in
+  the relay.
+- Signing out ends the session in every tab and at the network. It leaves the provider alone and
+  offers the provider's own sign-out page if it has one (`end_session_endpoint`).
+- Every other page of the website can show the account and sign out too. Load `session.js` from
+  this folder and use `PillarsSession.ready`, `get()`, `watch(changed)` and `signOut()`. Link to
+  the page with `#lang=zh-CN&home=/zh-CN/` to pass on the language and the way back.
 - A session works at one network, from one website. It can do what `/.pillars/mine` can, and
   nothing more.
-- Whoever can change the files of a website you name can act for the people who sign in there.
+- Whoever can change the files of a website you name, or whose scripts its pages load, can act for
+  the people who sign in there. Do not load scripts from elsewhere while somebody is signed in.
   Name only websites you trust, or publish your own copy.
 
 ## Open a page to everyone
