@@ -82,6 +82,8 @@ test('one website, any identity service, only your own computers', async (t) => 
   t.after(() => { running.reverse().forEach((stop) => stop()); rmSync(work, { recursive: true, force: true }); });
   const website = 'http://localhost:4190/my/', requests = [];
   execFileSync(join(root, 'scripts/site.sh'), [join(work, 'site/my')]);
+  const index = readFileSync(join(work, 'site/my/index.html'), 'utf8');
+  for (const [, file] of index.matchAll(/(?:src|href)="(?!data:)([^"]+)"/g)) assert.match(file, /^[a-z]+\.(js|css)\?v=\d+$/);
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
   const pages = new Map(readdirSync(join(work, 'site/my')).map((name) => [`/my/${name}`, { type: types[extname(name)], body: readFileSync(join(work, 'site/my', name)) }]));
   pages.set('/my/', pages.get('/my/index.html'));
@@ -133,7 +135,7 @@ test('one website, any identity service, only your own computers', async (t) => 
   await seen(await signIn(second, 'mallory'), otherComputer, [annsComputer, bobsComputer]);
 
   await t.test('the website learns nothing and keeps nothing', async () => {
-    assert.ok(requests.every((url) => /^\/(news|my\/([a-z]+\.(js|css))?)$/.test(url)), requests.join());
+    assert.ok(requests.every((url) => /^\/(news|my\/([a-z]+\.(js|css)(\?v=\d+)?)?)$/.test(url)), requests.join());
     // Cookies do not tell ports apart: names with _ belong to the identity service.
     assert.deepEqual((await ann.context().cookies(website)).filter(({ name }) => !name.startsWith('_')), []);
     assert.deepEqual(await ann.evaluate(() => Object.keys(localStorage).sort()), ['pillars-language', 'pillars-network']);
