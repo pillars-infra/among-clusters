@@ -84,6 +84,43 @@ func TestOwnerSeesAndClosesFromAPhone(t *testing.T) {
 		t.Fatal(share)
 	}
 
+	// The owner sees these requests arrive at the computer, and nobody else does.
+	live := func(b *browser) (status int, computers []LiveComputer, raw string) {
+		t.Helper()
+		status, raw, _ = b.do("POST", minePage+"/live", `{}`)
+		var answer struct{ Computers []LiveComputer }
+		_ = json.Unmarshal([]byte(raw), &answer)
+		return status, answer.Computers, raw
+	}
+	status, before, raw := live(phone)
+	if status != 200 || len(before) != 1 || !before[0].Online || before[0].Sent == 0 || before[0].Received == 0 || before[0].Millis <= 0 {
+		t.Fatal(status, raw)
+	}
+	visits, reports := 0, 0
+	for i, event := range before[0].Events {
+		if i > 0 && event.ID != before[0].Events[i-1].ID+1 {
+			t.Fatal("events out of order: ", raw)
+		}
+		switch event.Kind {
+		case "visit":
+			if visits++; event.Share != "web" || event.Status != 200 || event.Who == "" || event.Millis <= 0 {
+				t.Fatal(event)
+			}
+		case "report":
+			reports++
+		}
+	}
+	if visits != 2 || reports == 0 || strings.Contains(raw, "127.0.0.1") {
+		t.Fatal(visits, reports, raw)
+	}
+	eventually(t, "more packets", func() bool { _, now, _ := live(phone); return now[0].Sent > before[0].Sent })
+	if status, theirs, raw := live(n.ownerBrowser(gate, idp, "han.meimei@example.com")); status != 200 || len(theirs) != 0 || strings.Contains(raw, view.Node) {
+		t.Fatal("somebody else's computer: ", status, raw)
+	}
+	if status, _, _ := live(newBrowser(t, gate, testNetwork)); status != 401 {
+		t.Fatal(status)
+	}
+
 	// Removing one person leaves the other.
 	if status, answer := phone.mine("remove-person", on(`,"person":"`+one.Link.ID+`"`)); status != 200 {
 		t.Fatal(answer)

@@ -143,6 +143,16 @@ test('one website, any identity service, only your own computers', async (t) => 
     await seen(ann, annsComputer, []);
   });
 
+  await t.test('a website can ask what passes at the own computers, and draw it in a place that stays', async () => {
+    const live = await ann.evaluate(() => Pillars.site.call('live'));
+    assert.deepEqual(live.computers.map(({ name, online }) => [name, online]), [[annsComputer, false]]);
+    await ann.evaluate(() => { Pillars.site.stage.hidden = false; Pillars.site.stage.append('drawn by the website'); });
+    await ann.getByRole('button', { name: '中文' }).click();
+    await ann.getByText('drawn by the website').waitFor();
+    await ann.getByRole('button', { name: 'English' }).click();
+    await seen(ann, annsComputer, []);
+  });
+
   await t.test('a session of one network is refused by another', async () => {
     const secret = await ann.evaluate(() => JSON.parse(sessionStorage.getItem('pillars-session')).secret);
     const status = (address) => ann.evaluate(async ([to, bearer]) => (await fetch(`${to}/.pillars/mine/state`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` } })).status, [address, secret]);
