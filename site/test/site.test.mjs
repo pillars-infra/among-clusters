@@ -57,7 +57,8 @@ async function authenticate(page, person) {
 
 // connect runs the real program of a computer and enters its code in a browser.
 async function connect(browser, address, person) {
-  const child = spawn(join(bin, 'node'), ['login', '--code', '--network', address], { env: { ...process.env, HOME: mkdtempSync(join(work, 'home-')) } });
+  const home = mkdtempSync(join(work, 'home-'));
+  const child = spawn(join(bin, 'node'), ['login', '--code', '--network', address], { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: home } });
   let said = '';
   const ended = once(child, 'exit');
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { said += data; });
