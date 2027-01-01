@@ -4,6 +4,8 @@ on:
     paths: ["api/**", "api-service/**", "delivery/**", "charts/**", ".github/workflows/infra-api-delivery.yaml"]
   push:
     tags: ["api-v*"]
+  # cut-release.yml starts this on the tag that it creates.
+  workflow_dispatch:
 permissions: read-all
 concurrency:
   group: infra-api-${{ github.ref }}
@@ -23,6 +25,21 @@ jobs:
         run: |
           python -m pip install --require-hashes -r delivery/qa/requirements.lock
           python delivery/qa/chart_contract.py
+      - name: Component files of this commit
+        uses: pillars-infra/.github/component-bundle@e81144b1be00c35cae5416b7fd47619f5b590c9c
+        with:
+          declaration: delivery/components.json
+          output: ${{ runner.temp }}/components
+          images: |
+            api=example.invalid/api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+            runtime=example.invalid/runtime@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      - name: Component files of this commit for outside computers
+        uses: pillars-infra/.github/component-bundle@e81144b1be00c35cae5416b7fd47619f5b590c9c
+        with:
+          declaration: delivery/edge-node.json
+          output: ${{ runner.temp }}/components
+          images: |
+            relay=example.invalid/relay@sha256:0000000000000000000000000000000000000000000000000000000000000000
   publish:
     if: startsWith(github.ref, 'refs/tags/api-v')
     needs: validate
@@ -76,15 +93,23 @@ jobs:
       - name: Sign immutable runtime candidate image
         env: {DIGEST: "${{ steps.runtime.outputs.digest }}"}
         run: cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
+      # Installers download these from the release; they list nothing of this product themselves.
+      - name: Component files with the images just built
+        uses: pillars-infra/.github/component-bundle@e81144b1be00c35cae5416b7fd47619f5b590c9c
+        with:
+          declaration: delivery/components.json
+          output: dist
+          images: |
+            api=ghcr.io/${{ github.repository }}-api@${{ steps.api.outputs.digest }}
+            runtime=ghcr.io/${{ github.repository }}@${{ steps.runtime.outputs.digest }}
       - name: Package API chart and native Linux tools
         env:
           API_DIGEST: ${{ steps.api.outputs.digest }}
           RUNTIME_DIGEST: ${{ steps.runtime.outputs.digest }}
         run: |
-          mkdir dist
           helm package charts/among-api --destination dist
-          helm package charts/among-clusters-hub --version 0.3.37-infra.1 --app-version "$GITHUB_REF_NAME" --destination dist
-          helm package charts/among-clusters-agent --version 0.3.37-infra.1 --app-version "$GITHUB_REF_NAME" --destination dist
+          helm package charts/among-clusters-hub --version "$(helm show chart charts/among-clusters-hub | awk '/^version:/ {print $2}')-$GITHUB_REF_NAME" --app-version "$GITHUB_REF_NAME" --destination dist
+          helm package charts/among-clusters-agent --version "$(helm show chart charts/among-clusters-agent | awk '/^version:/ {print $2}')-$GITHUB_REF_NAME" --app-version "$GITHUB_REF_NAME" --destination dist
           cp api/openapi.json dist/openapi.json
           cp LICENSE dist/LICENSE
           cp api/docs/SCALAR-LICENSE dist/SCALAR-LICENSE

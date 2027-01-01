@@ -2,6 +2,8 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # cut-release.yml starts this on the tag that it creates.
+  workflow_dispatch:
 permissions:
   contents: write
   packages: write

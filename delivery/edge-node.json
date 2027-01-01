@@ -1,0 +1,49 @@
+{
+  "namespace": "pillars-system",
+  "answers": {
+    "pillars-system": "installation.namespace",
+    "pillars-trust-placeholder.invalid": "outside.trustDomain",
+    "pillars-node-placeholder": "outside.machine",
+    "192.0.2.254": "outside.address",
+    "pillars-pages-placeholder.invalid": "outside.pagesDomain",
+    "pillars-issuer-placeholder": "outside.clusterIssuer"
+  },
+  "components": {
+    "edge-node": {
+      "chart": "charts/edge-node",
+      "release": "outside-computers",
+      "image": "relay",
+      "values": {
+        "trustDomain": "pillars-trust-placeholder.invalid",
+        "machine": {
+          "name": "pillars-node-placeholder",
+          "address": "192.0.2.254"
+        },
+        "networkAccess": {
+          "enabled": true
+        },
+        "pages": {
+          "enabled": true,
+          "domain": "pillars-pages-placeholder.invalid",
+          "tls": {
+            "clusterIssuer": "pillars-issuer-placeholder"
+          }
+        }
+      },
+      "initOnce": [
+        "Namespace",
+        "PersistentVolumeClaim"
+      ],
+      "add": [
+        {
+          "apiVersion": "v1",
+          "kind": "Namespace",
+          "metadata": {
+            "name": "pillars-system"
+          }
+        }
+      ],
+      "timeoutSeconds": 300
+    }
+  }
+}

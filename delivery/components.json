@@ -1,0 +1,159 @@
+{
+  "namespace": "pillars-system",
+  "answers": {
+    "pillars-system": "installation.namespace",
+    "pillars-cluster-placeholder": "cluster.id",
+    "pillars-tenant-placeholder": "among.tenant",
+    "pillars-trust-placeholder.invalid": "among.trustDomain",
+    "https://among-clusters-hub.pillars-system.svc:443": "among.hubURL"
+  },
+  "components": {
+    "among-hub": {
+      "chart": "charts/among-clusters-hub",
+      "image": "runtime",
+      "values": {
+        "adminTokenSecret": "among-hub-admin",
+        "replicaCount": 1,
+        "publication": {
+          "enabled": false
+        },
+        "tls": {
+          "existingSecret": "among-hub-tls"
+        },
+        "service": {
+          "type": "NodePort",
+          "port": 443,
+          "nodePort": 31645
+        },
+        "networkPolicy": {
+          "enabled": false
+        },
+        "managedAccess": {
+          "enabled": false
+        }
+      }
+    },
+    "among-agent": {
+      "chart": "charts/among-clusters-agent",
+      "image": "runtime",
+      "release": "among-agent",
+      "values": {
+        "clusterID": "pillars-cluster-placeholder",
+        "tenant": "pillars-tenant-placeholder",
+        "trustDomain": "pillars-trust-placeholder.invalid",
+        "hubEndpoint": "https://among-clusters-hub.pillars-system.svc:443",
+        "hubTLS": {
+          "caSecret": "among-hub-ca"
+        },
+        "identitySecret": "among-clusters-agent-identity",
+        "invitation": {
+          "existingSecret": "among-clusters-invitation"
+        },
+        "syncInterval": "15s",
+        "gateway": {
+          "enabled": true,
+          "listener": {
+            "enabled": false
+          }
+        },
+        "networkPolicy": {
+          "enabled": false
+        },
+        "managedAccess": {
+          "enabled": false
+        }
+      },
+      "initOnce": [
+        "ConfigMap/among-clusters-service-routes",
+        "ConfigMap/among-clusters-gateway-routes"
+      ],
+      "without": [
+        "*/among-clusters-gateway*"
+      ]
+    },
+    "among-gateway": {
+      "chart": "charts/among-clusters-agent",
+      "image": "runtime",
+      "release": "among-agent",
+      "values": {
+        "clusterID": "pillars-cluster-placeholder",
+        "tenant": "pillars-tenant-placeholder",
+        "trustDomain": "pillars-trust-placeholder.invalid",
+        "hubEndpoint": "https://among-clusters-hub.pillars-system.svc:443",
+        "hubTLS": {
+          "caSecret": "among-hub-ca"
+        },
+        "identitySecret": "among-clusters-agent-identity",
+        "invitation": {
+          "existingSecret": "among-clusters-invitation"
+        },
+        "syncInterval": "15s",
+        "gateway": {
+          "enabled": true,
+          "listener": {
+            "enabled": false
+          }
+        },
+        "networkPolicy": {
+          "enabled": false
+        },
+        "managedAccess": {
+          "enabled": false
+        }
+      },
+      "initOnce": [
+        "ConfigMap/among-clusters-service-routes",
+        "ConfigMap/among-clusters-gateway-routes"
+      ],
+      "only": [
+        "*/among-clusters-gateway*"
+      ],
+      "append": [
+        {
+          "to": "Deployment",
+          "jsonPointer": "/spec/template/spec/volumes",
+          "value": {
+            "name": "local-peer-trust",
+            "secret": {
+              "secretName": "among-local-trust",
+              "items": [
+                {
+                  "key": "ca.crt",
+                  "path": "ca.crt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "to": "Deployment",
+          "jsonPointer": "/spec/template/spec/containers/0/volumeMounts",
+          "value": {
+            "name": "local-peer-trust",
+            "mountPath": "/peer-bundles",
+            "readOnly": true
+          }
+        }
+      ]
+    },
+    "among-api": {
+      "chart": "charts/among-api",
+      "image": "api",
+      "values": {
+        "auth": {
+          "existingSecret": "among-api-auth"
+        },
+        "tls": {
+          "existingSecret": "among-api-tls"
+        },
+        "target": {
+          "serviceNamespace": "pillars-system",
+          "services": [],
+          "peers": [],
+          "policies": [],
+          "allowEmpty": true
+        }
+      }
+    }
+  }
+}
