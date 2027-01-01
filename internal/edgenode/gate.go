@@ -248,8 +248,12 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 	key := grantKey(grant.Node, grant.Share)
 	r.mu.Lock()
 	page := r.publications[key]
+	var proxy *httputil.ReverseProxy
+	if page != nil {
+		proxy = page.proxy // replaced when the computer moves to another connection
+	}
 	r.mu.Unlock()
-	if state := r.pageState(grant); page == nil || page.proxy == nil || page.grant != grant || state != "ready" {
+	if state := r.pageState(grant); page == nil || proxy == nil || page.grant != grant || state != "ready" {
 		explain(w, request, http.StatusServiceUnavailable, state)
 		return
 	}
@@ -287,7 +291,7 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 		r.record(byVisitor, person.Name, "visit", person.Node, person.Share, person.Browser)
 	}
 	defer context.AfterFunc(page.life, cancel)()
-	page.proxy.ServeHTTP(counted, request.WithContext(context.WithValue(ctx, visitorKey{}, visiting{person.Name, time.Now()})))
+	proxy.ServeHTTP(counted, request.WithContext(context.WithValue(ctx, visitorKey{}, visiting{person.Name, time.Now()})))
 }
 
 type visitorKey struct{}

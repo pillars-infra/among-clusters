@@ -96,6 +96,18 @@ func (f *flow) add(event FlowEvent) {
 	}
 }
 
+// follow continues the numbers of the connection that this one takes over from.
+func (f *flow) follow(previous *flow) {
+	previous.mu.Lock()
+	last, events := previous.last, append([]FlowEvent(nil), previous.events...)
+	previous.mu.Unlock()
+	f.sent.Add(previous.sent.Load())
+	f.received.Add(previous.received.Load())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.last, f.events = last, events
+}
+
 func (f *flow) recent() []FlowEvent {
 	f.mu.Lock()
 	defer f.mu.Unlock()

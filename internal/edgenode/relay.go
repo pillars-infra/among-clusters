@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httputil"
 	"slices"
 	"sort"
@@ -65,6 +66,7 @@ type session struct {
 	reported   bool              // whether the first report has arrived
 	since      time.Time
 	flow       *flow
+	moving     bool // a second connection that has not taken over yet
 }
 
 type publication struct {
@@ -87,6 +89,7 @@ type Relay struct {
 	reminded     map[string]time.Time // end of the approval each reminder was about
 	mu           sync.Mutex
 	sessions     map[string]*session
+	spare        map[*session]bool // second connections: on trial, or finishing what they carry
 	meters       meters
 	publications map[string]*publication
 	enrolling    chan struct{}
@@ -152,7 +155,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{config: config, store: state, sessions: map[string]*session{}, meters: meters{open: map[quic.ConnectionTracingID]*meter{}}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, devices: map[string]device{}, enrolling: make(chan struct{}, 32)}
+	r := &Relay{config: config, store: state, sessions: map[string]*session{}, spare: map[*session]bool{}, meters: meters{open: map[quic.ConnectionTracingID]*meter{}}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, devices: map[string]device{}, enrolling: make(chan struct{}, 32)}
 	if r.activity, err = openActivity(config.Directory); err != nil {
 		return nil, err
 	}
@@ -245,11 +248,11 @@ func (r *Relay) tlsConfig() *tls.Config {
 	roots.AddCert(r.store.authority)
 	enroll := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{enrollALPN}, GetCertificate: r.certificate}
 	member := enroll.Clone()
-	member.NextProtos = []string{sessionALPN, askALPN}
+	member.NextProtos = []string{sessionALPN, askALPN, moveALPN}
 	member.ClientAuth = tls.RequireAndVerifyClientCert
 	member.ClientCAs = roots
 	member.Time = r.config.now
-	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sessionALPN, askALPN, enrollALPN},
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sessionALPN, askALPN, enrollALPN, moveALPN},
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == enrollALPN {
 				return enroll, nil
@@ -300,8 +303,10 @@ func (r *Relay) accept(ctx context.Context, listener *quic.Listener) error {
 				r.serveEnrollment(ctx, connection)
 			case askALPN:
 				r.serveAsk(ctx, connection)
+			case moveALPN:
+				r.serveSession(ctx, connection, true)
 			default:
-				r.serveSession(ctx, connection)
+				r.serveSession(ctx, connection, false)
 			}
 			if r.fallback != nil {
 				r.fallback.packets.drop(connection.RemoteAddr())
@@ -327,6 +332,9 @@ func (r *Relay) shutdown() {
 		delete(r.publications, key)
 	}
 	for _, item := range r.sessions {
+		item.connection.CloseWithError(closeNormal, "relay stopping")
+	}
+	for item := range r.spare {
 		item.connection.CloseWithError(closeNormal, "relay stopping")
 	}
 	if r.fallback != nil {
@@ -401,14 +409,14 @@ func (r *Relay) identify(connection *quic.Conn) (node string, public ed25519.Pub
 	return node, public, isNode && isKey && id.Host == r.config.TrustDomain
 }
 
-func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
+func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn, moving bool) {
 	node, public, ok := r.identify(connection)
 	if !ok {
 		connection.CloseWithError(closeRevoked, "identity required")
 		return
 	}
 	current := &session{node: node, public: public, connection: connection, shares: map[string]string{},
-		since: r.config.now().UTC(), flow: &flow{meter: r.meters.of(connection)}}
+		since: r.config.now().UTC(), flow: &flow{meter: r.meters.of(connection)}, moving: moving}
 	r.mu.Lock()
 	// Checked under the same lock as Revoke, so a revoked node cannot slip in.
 	if !r.store.authorized(node, public) {
@@ -417,25 +425,49 @@ func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
 		r.config.Log.Warn("session refused", "node", node, "remote", connection.RemoteAddr().String())
 		return
 	}
-	previous := r.sessions[node]
-	r.sessions[node] = current
+	var replaced []*session
+	if moving {
+		if r.sparesLocked(node) >= maxSpares {
+			r.mu.Unlock()
+			connection.CloseWithError(closeNormal, "too many connections for this computer")
+			return
+		}
+		r.spare[current] = true
+	} else {
+		if previous := r.sessions[node]; previous != nil {
+			replaced = append(replaced, previous)
+		}
+		for other := range r.spare {
+			if other.node == node {
+				replaced = append(replaced, other)
+				delete(r.spare, other) // it cannot take over any more
+			}
+		}
+		r.sessions[node] = current
+	}
 	r.mu.Unlock()
 	if r.fallback != nil {
 		r.fallback.packets.keep(connection.RemoteAddr())
 	}
-	if previous != nil {
+	for _, previous := range replaced {
 		previous.connection.CloseWithError(closeSuperseded, "another connection for this computer replaced this one")
 	}
-	r.config.Log.Info("node connected", "node", node, "remote", connection.RemoteAddr().String())
+	if !moving {
+		r.config.Log.Info("node connected", "node", node, "remote", connection.RemoteAddr().String())
+	}
 	defer func() {
 		// Closed before it is forgotten, so shutdown always tells the computer.
 		connection.CloseWithError(closeNormal, "relay stopping")
 		r.mu.Lock()
+		spare := r.spare[current]
+		delete(r.spare, current)
 		if r.sessions[node] == current {
 			delete(r.sessions, node)
 		}
 		r.mu.Unlock()
-		r.config.Log.Info("node disconnected", "node", node)
+		if !spare {
+			r.config.Log.Info("node disconnected", "node", node)
+		}
 	}()
 	for {
 		stream, err := connection.AcceptStream(ctx)
@@ -446,12 +478,51 @@ func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
 	}
 }
 
+// maxSpares allows one connection on trial while earlier ones finish long visits.
+const maxSpares = 4
+
+func (r *Relay) sparesLocked(node string) (count int) {
+	for other := range r.spare {
+		if other.node == node {
+			count++
+		}
+	}
+	return count
+}
+
+// takeOverLocked makes a second connection the one that new visits use. The
+// computer closes the earlier one when nothing uses it any more.
+func (r *Relay) takeOverLocked(current *session) {
+	current.moving = false
+	delete(r.spare, current)
+	if previous := r.sessions[current.node]; previous != nil {
+		r.spare[previous] = true
+		current.shares, current.down, current.reported = previous.shares, previous.down, previous.reported
+		current.since = previous.since
+		current.flow.follow(previous.flow)
+	}
+	r.sessions[current.node] = current
+	// A page's proxy keeps connections to use again, which would hold new visits
+	// on the earlier connection.
+	for _, item := range r.publications {
+		if item.grant.Node == current.node && item.proxy != nil {
+			go item.proxy.Transport.(*http.Transport).CloseIdleConnections()
+			item.proxy = r.newPageProxy(item.life, item.grant)
+		}
+	}
+	r.config.Log.Info("node moved", "node", current.node, "remote", current.connection.RemoteAddr().String())
+}
+
 func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 	defer stream.Close()
 	defer stream.CancelRead(0)
 	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
 	var request syncRequest
 	if readMessage(stream, &request) != nil {
+		return
+	}
+	if request.Trial {
+		_ = writeMessage(stream, syncResponse{Shares: []ShareStatus{}})
 		return
 	}
 	shares := map[string]string{}
@@ -475,6 +546,14 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 		}
 	}
 	r.mu.Lock()
+	if current.moving {
+		// Revoke closes spare connections under the same lock and forgets them.
+		if !r.spare[current] {
+			r.mu.Unlock()
+			return
+		}
+		r.takeOverLocked(current)
+	}
 	previous, reported := current.shares, current.reported
 	current.shares, current.down, current.reported = shares, down, true
 	current.platform, current.version = clip(request.Platform), clip(request.Version)
@@ -801,6 +880,12 @@ func (r *Relay) Revoke(node string) error {
 	if current := r.sessions[node]; current != nil {
 		current.connection.CloseWithError(closeRevoked, "this computer was removed from the network")
 		delete(r.sessions, node)
+	}
+	for other := range r.spare {
+		if other.node == node {
+			other.connection.CloseWithError(closeRevoked, "this computer was removed from the network")
+			delete(r.spare, other)
+		}
 	}
 	r.config.Log.Info("node revoked", "node", node, "error", err)
 	return err

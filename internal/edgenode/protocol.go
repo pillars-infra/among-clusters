@@ -23,6 +23,9 @@ const (
 	enrollALPN  = "among-clusters-node-enroll/1"
 	sessionALPN = "among-clusters-node/1"
 	askALPN     = "among-clusters-node-ask/1"
+	// moveALPN is a second connection of a computer that is already connected. It
+	// takes over with its first report, and what the first one carries may finish.
+	moveALPN = "among-clusters-node-move/1"
 
 	maxMessage   = 64 << 10
 	maxShares    = 32
@@ -154,6 +157,8 @@ type syncRequest struct {
 	Renew    bool    `json:"renew,omitempty"`
 	// Down names shares whose service did not answer on this computer.
 	Down []string `json:"down,omitempty"`
+	// Trial only asks for an answer, to see whether a second connection is steady.
+	Trial bool `json:"trial,omitempty"`
 }
 type syncResponse struct {
 	Error          string        `json:"error,omitempty"`

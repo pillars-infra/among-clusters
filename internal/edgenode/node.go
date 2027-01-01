@@ -61,11 +61,12 @@ type Node struct {
 	poll       time.Duration
 	devicePoll time.Duration
 	heartbeat  time.Duration
+	moving     moveTiming
 	web        *http.Client
 }
 
 func OpenNode(directory string) *Node {
-	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, devicePoll: devicePoll, heartbeat: 10 * time.Second, web: &http.Client{}}
+	return &Node{directory: directory, Log: slog.New(slog.DiscardHandler), poll: time.Second, devicePoll: devicePoll, heartbeat: 10 * time.Second, moving: defaultMoveTiming, web: &http.Client{}}
 }
 
 func DefaultNodeDirectory() (string, error) {
@@ -379,16 +380,17 @@ func (n *Node) Run(ctx context.Context) error {
 		}
 	}()
 	backoff := time.Second
+	line := newLine(n.moving)
 	for attempt := 0; ; attempt++ {
 		member, err := n.membership()
 		if err != nil {
 			return nil // the owner left
 		}
-		endpoints := directFirst(append(slices.Clone(member.Endpoints), member.Learned...))
+		endpoints := line.order(append(slices.Clone(member.Endpoints), member.Learned...))
 		endpoint := endpoints[attempt%len(endpoints)]
 		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint})
 		started := time.Now()
-		err = n.runSession(ctx, member, endpoint)
+		err = n.runSession(ctx, member, endpoint, line)
 		if current, gone := n.membership(); gone != nil || !current.PrivateKey.Equal(member.PrivateKey) {
 			return nil // the owner left, so what the relay said about it does not matter
 		}
@@ -413,6 +415,9 @@ func (n *Node) Run(ctx context.Context) error {
 		n.writeStatus(NodeStatus{State: "connecting", Endpoint: endpoint, Message: err.Error()})
 		if time.Since(started) > time.Minute {
 			backoff, attempt = time.Second, len(endpoints)-1 // start over with a direct connection
+		}
+		if line.ended(closed != nil && closed.Remote) {
+			attempt = len(endpoints) - 1 // start over with the fallback
 		}
 		if attempt%len(endpoints) < len(endpoints)-1 {
 			if n.ownerStopped(member) {
@@ -457,16 +462,27 @@ type activeStreams struct {
 }
 type activeStream struct {
 	share  Share
+	on     *quic.Conn
 	cancel context.CancelFunc
 }
 
-func (a *activeStreams) add(share Share, cancel context.CancelFunc) (remove func()) {
+func (a *activeStreams) add(share Share, on *quic.Conn, cancel context.CancelFunc) (remove func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.next++
 	id := a.next
-	a.items[id] = activeStream{share, cancel}
+	a.items[id] = activeStream{share, on, cancel}
 	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.items, id) }
+}
+func (a *activeStreams) using(connection *quic.Conn) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, item := range a.items {
+		if item.on == connection {
+			return true
+		}
+	}
+	return false
 }
 func (a *activeStreams) keepOnly(shares []Share) {
 	a.mu.Lock()
@@ -478,16 +494,11 @@ func (a *activeStreams) keepOnly(shares []Share) {
 	}
 }
 
-func (n *Node) runSession(ctx context.Context, member membership, endpoint string) error {
-	leaf, err := parseCertificatePEM(member.CertificatePEM)
+func (n *Node) runSession(ctx context.Context, member membership, endpoint string, line *line) error {
+	config, leaf, err := sessionTLS(member, sessionALPN)
 	if err != nil {
 		return err
 	}
-	config, err := clientTLS(member.Authority, sessionALPN)
-	if err != nil {
-		return err
-	}
-	config.Certificates = []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: member.PrivateKey}}
 	connection, hangUp, err := dialRelay(ctx, endpoint, config)
 	if err != nil {
 		return err
@@ -497,15 +508,11 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	active := &activeStreams{items: map[int]activeStream{}}
-	go func() {
-		for {
-			stream, acceptErr := connection.AcceptStream(ctx)
-			if acceptErr != nil {
-				return
-			}
-			go n.serveStream(ctx, stream, active)
-		}
-	}()
+	go n.serveStreams(ctx, connection, active)
+	direct := make(chan *relayConnection)
+	if isFallback(endpoint) {
+		go n.seekDirect(ctx, member, line, direct)
+	}
 	renew := time.Until(leaf.NotAfter) < nodeCertificateLifetime*2/3
 	var previous []Share
 	var lastSync time.Time
@@ -542,8 +549,41 @@ func (n *Node) runSession(ctx context.Context, member membership, endpoint strin
 			return ctx.Err()
 		case <-connection.Context().Done():
 			return context.Cause(connection.Context())
+		case next := <-direct:
+			// The next report goes over the new connection, which makes the relay send
+			// new visits there. What the earlier one carries may finish.
+			defer next.close()
+			go n.serveStreams(ctx, next.Conn, active)
+			go n.finish(ctx, &relayConnection{Conn: connection, hangUp: hangUp}, active)
+			connection, endpoint, lastSync = next.Conn, next.endpoint, time.Time{}
+			line.moved()
+			n.Log.Info("moved from the fallback to a direct connection", "endpoint", endpoint)
 		case <-time.After(n.poll):
 		}
+	}
+}
+
+// sessionTLS identifies this computer to its relay.
+func sessionTLS(member membership, protocol string) (*tls.Config, *x509.Certificate, error) {
+	leaf, err := parseCertificatePEM(member.CertificatePEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	config, err := clientTLS(member.Authority, protocol)
+	if err != nil {
+		return nil, nil, err
+	}
+	config.Certificates = []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: member.PrivateKey}}
+	return config, leaf, nil
+}
+
+func (n *Node) serveStreams(ctx context.Context, connection *quic.Conn, active *activeStreams) {
+	for {
+		stream, err := connection.AcceptStream(ctx)
+		if err != nil {
+			return
+		}
+		go n.serveStream(ctx, connection, stream, active)
 	}
 }
 
@@ -623,7 +663,7 @@ func syncOnce(ctx context.Context, connection *quic.Conn, request syncRequest) (
 
 // serveStream re-reads the owner's list for every connection and only accepts an
 // exact match, so the relay cannot choose what is reached on this computer.
-func (n *Node) serveStream(ctx context.Context, stream *quic.Stream, active *activeStreams) {
+func (n *Node) serveStream(ctx context.Context, connection *quic.Conn, stream *quic.Stream, active *activeStreams) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	refuse := func() {
@@ -637,7 +677,7 @@ func (n *Node) serveStream(ctx context.Context, stream *quic.Stream, active *act
 		refuse()
 		return
 	}
-	defer active.add(request, cancel)()
+	defer active.add(request, connection, cancel)()
 	current, err := n.readShares()
 	target, targetErr := ParseTarget(request.Target, true)
 	if err != nil || n.stopped() || targetErr != nil || target != request.Target || !slices.Contains(current.Shares, request) {
