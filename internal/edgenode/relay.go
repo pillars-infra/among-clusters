@@ -63,6 +63,8 @@ type session struct {
 	shares     map[string]string // name to target, as last reported
 	down       map[string]bool   // shares whose service did not answer
 	reported   bool              // whether the first report has arrived
+	since      time.Time
+	flow       *flow
 }
 
 type publication struct {
@@ -85,6 +87,7 @@ type Relay struct {
 	reminded     map[string]time.Time // end of the approval each reminder was about
 	mu           sync.Mutex
 	sessions     map[string]*session
+	meters       meters
 	publications map[string]*publication
 	enrolling    chan struct{}
 	leafMu       sync.Mutex
@@ -149,7 +152,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{config: config, store: state, sessions: map[string]*session{}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, devices: map[string]device{}, enrolling: make(chan struct{}, 32)}
+	r := &Relay{config: config, store: state, sessions: map[string]*session{}, meters: meters{open: map[quic.ConnectionTracingID]*meter{}}, publications: map[string]*publication{}, connects: map[string]connectGrant{}, devices: map[string]device{}, enrolling: make(chan struct{}, 32)}
 	if r.activity, err = openActivity(config.Directory); err != nil {
 		return nil, err
 	}
@@ -198,7 +201,7 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 	}
 	r.transport = &quic.Transport{Conn: r.socket}
 	quicConfig := &quic.Config{KeepAlivePeriod: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second,
-		MaxIncomingStreams: 8, MaxIncomingUniStreams: -1}
+		MaxIncomingStreams: 8, MaxIncomingUniStreams: -1, Tracer: r.meters.trace}
 	if r.listener, err = r.transport.Listen(r.tlsConfig(), quicConfig); err != nil {
 		r.socket.Close()
 		return nil, err
@@ -404,7 +407,8 @@ func (r *Relay) serveSession(ctx context.Context, connection *quic.Conn) {
 		connection.CloseWithError(closeRevoked, "identity required")
 		return
 	}
-	current := &session{node: node, public: public, connection: connection, shares: map[string]string{}}
+	current := &session{node: node, public: public, connection: connection, shares: map[string]string{},
+		since: r.config.now().UTC(), flow: &flow{meter: r.meters.of(connection)}}
 	r.mu.Lock()
 	// Checked under the same lock as Revoke, so a revoked node cannot slip in.
 	if !r.store.authorized(node, public) {
@@ -477,6 +481,7 @@ func (r *Relay) serveSync(current *session, stream *quic.Stream) {
 	r.closeMismatchedLocked()
 	r.mu.Unlock()
 	r.recordShareChanges(current.node, previous, shares, reported)
+	current.flow.add(FlowEvent{At: r.config.now().UTC(), Kind: "report", Millis: float64(current.flow.roundTrip.Load()) / 1000})
 	response := syncResponse{Shares: []ShareStatus{}, Endpoints: r.config.Endpoints, MayPublish: r.store.mayPublish(current.node),
 		MayLook: r.config.NetworkFile != "" && r.store.mayLook(current.node)}
 	for name, target := range shares {
@@ -623,13 +628,14 @@ func (r *Relay) publishLocked(key string, grant Grant) error {
 
 func (r *Relay) forward(ctx context.Context, client net.Conn, grant Grant) {
 	defer client.Close()
-	key := grantKey(grant.Node, grant.Share)
+	key, started := grantKey(grant.Node, grant.Share), time.Now()
 	stream, err := r.openShare(ctx, grant)
 	if err != nil {
 		r.config.Log.Warn("share unavailable", "share", key, "error", err)
 		return
 	}
-	started := time.Now()
+	r.reached(grant, "connection", "", 0, time.Since(started))
+	started = time.Now()
 	sent, received := pipe(ctx, client, stream)
 	r.config.Log.Info("connection closed", "share", key, "client", client.RemoteAddr().String(),
 		"bytesToNode", sent, "bytesFromNode", received, "seconds", int(time.Since(started).Seconds()))

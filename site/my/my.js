@@ -75,6 +75,8 @@
   };
 
   Pillars.site = {
+    // A website may draw here what call("live") says. It stays in place while the page around it changes.
+    stage: h("section", { id: "stage", hidden: true }),
     arrived: () => arrived,
     network: () => PillarsSession.get()?.network || "",
     watch: (changed) => { let on = !!PillarsSession.get(); PillarsSession.watch((session) => { if (on !== !!session) { on = !!session; changed(session); } }); },

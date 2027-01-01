@@ -116,6 +116,10 @@ func (r *Relay) answerOwner(w http.ResponseWriter, account, action string, input
 		reply(w, http.StatusOK, map[string]any{"account": account, "limit": r.config.AccountComputers, "computers": r.myComputers(account)})
 		return
 	}
+	if action == "live" {
+		reply(w, http.StatusOK, map[string]any{"now": r.config.now().UTC(), "computers": r.liveComputers(account)})
+		return
+	}
 	link, err := r.answerMine(account, action, input)
 	if err != nil {
 		replyError(w, http.StatusUnprocessableEntity, err)

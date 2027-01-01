@@ -287,10 +287,16 @@ func (r *Relay) serveVisit(w http.ResponseWriter, request *http.Request) {
 		r.record(byVisitor, person.Name, "visit", person.Node, person.Share, person.Browser)
 	}
 	defer context.AfterFunc(page.life, cancel)()
-	page.proxy.ServeHTTP(counted, request.WithContext(context.WithValue(ctx, visitorKey{}, person.Name)))
+	page.proxy.ServeHTTP(counted, request.WithContext(context.WithValue(ctx, visitorKey{}, visiting{person.Name, time.Now()})))
 }
 
 type visitorKey struct{}
+
+// visiting is what the proxy knows about the request it forwards.
+type visiting struct {
+	name    string // empty for an unnamed visitor
+	started time.Time
+}
 
 type countingWriter struct {
 	http.ResponseWriter
@@ -437,12 +443,15 @@ func (r *Relay) newPageProxy(life context.Context, grant Grant) *httputil.Revers
 					p.Out.Header.Del(name)
 				}
 			}
-			name, _ := p.In.Context().Value(visitorKey{}).(string)
-			if name != "" { // nobody is named on a public page
-				p.Out.Header.Set(visitorHeader, url.PathEscape(name))
+			visit, _ := p.In.Context().Value(visitorKey{}).(visiting)
+			if visit.name != "" { // nobody is named on a public page
+				p.Out.Header.Set(visitorHeader, url.PathEscape(visit.name))
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
+			if visit, ok := response.Request.Context().Value(visitorKey{}).(visiting); ok {
+				r.reached(grant, "visit", visit.name, response.StatusCode, time.Since(visit.started))
+			}
 			for _, prefix := range own {
 				if rest, ok := strings.CutPrefix(response.Header.Get("Location"), prefix); ok && (rest == "" || rest[0] == '/') {
 					response.Header.Set("Location", public+rest)

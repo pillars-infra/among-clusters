@@ -271,6 +271,11 @@ people `https://pillars.example.com/my/#network=login.share.example`, which fill
 - Every other page of the website can show the account and sign out too. Load `session.js` from
   this folder and use `PillarsSession.ready`, `get()`, `watch(changed)` and `signOut()`. Link to
   the page with `#lang=zh-CN&home=/zh-CN/` to pass on the language and the way back.
+- The page leaves a place for a picture of the traffic, `Pillars.site.stage`, which stays hidden
+  until a script of the website fills it. `Pillars.site.call("live")` gives the owner's own
+  computers: packets sent and received since they connected, the round trip, and the last
+  requests (time, service, visitor's name, status, duration). The relay counts this in memory
+  while a computer is connected and never includes addresses, paths or content.
 - A session works at one network, from one website. It can do what `/.pillars/mine` can, and
   nothing more.
 - Whoever can change the files of a website you name, or whose scripts its pages load, can act for
