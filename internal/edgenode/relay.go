@@ -40,16 +40,18 @@ type RelayConfig struct {
 	// AccountComputers is how many computers anyone who signs in may connect
 	// without an invitation; 0 is off.
 	AccountComputers int
-	NotifyLanguage   string // en (default) or zh
-	PublishHost      string // address approved services listen on
-	PublishFrom      int
-	PublishTo        int
-	Console          string // TCP address of the operator's web console; empty is off
-	ConsoleURL       string // address operators type, such as http://localhost:8445
-	Visitors         string // TCP address of the gate for named visitors; empty is off
-	VisitorsURL      string // address visitors get, such as https://*.share.example.com
-	Log              *slog.Logger
-	now              func() time.Time
+	// Sites are pages of websites where those people may see their computers too.
+	Sites          []string
+	NotifyLanguage string // en (default) or zh
+	PublishHost    string // address approved services listen on
+	PublishFrom    int
+	PublishTo      int
+	Console        string // TCP address of the operator's web console; empty is off
+	ConsoleURL     string // address operators type, such as http://localhost:8445
+	Visitors       string // TCP address of the gate for named visitors; empty is off
+	VisitorsURL    string // address visitors get, such as https://*.share.example.com
+	Log            *slog.Logger
+	now            func() time.Time
 }
 
 type session struct {
@@ -166,6 +168,12 @@ func NewRelay(config RelayConfig) (*Relay, error) {
 		if r.login, err = newLoginProvider(config.Login, visitorScheme, visitorSuffix, "callback"); err != nil {
 			return nil, err
 		}
+	}
+	if err = checkSites(config.Sites); err != nil {
+		return nil, err
+	}
+	if len(config.Sites) > 0 && config.AccountComputers == 0 {
+		return nil, errors.New("a website shows people the computers of their account; set --account-computers too")
 	}
 	if config.AccountComputers < 0 || (config.AccountComputers > 0 && r.login == nil) {
 		return nil, errors.New("connecting computers by account needs a login provider; set --login-issuer")

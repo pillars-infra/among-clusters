@@ -218,6 +218,10 @@ No operator watches these computers, so their owners approve for themselves with
 - Only web pages, only by personal link unless the operator allows
   [public pages](#open-a-page-to-everyone), at most 10 people a page. A link lasts up to 7
   days. Ports of remote-control services are refused.
+- An account belongs to the person, not the address: the relay remembers the provider and the
+  `sub` it gives. If the provider hands an email address to somebody else, that person is refused.
+  To let them in, run `block-account` and then `unblock-account`, which also removes the computers
+  of the person before.
 - The account needs a verified email address and may connect `--account-computers`
   computers; the relay takes 200 computers of this kind in all. Leaving frees the place.
 - Names such as `mac-k3v9x2qa` are made by the relay, because they appear in addresses and
@@ -241,6 +245,30 @@ person's account. Knowing the code is not enough to get the connection.
 Otherwise the program opens a port on `127.0.0.1` while it waits for the browser, and only the
 program that started can use the answer (PKCE). It never sees the password or a token of
 the provider.
+
+### See your computers on a website
+
+A website can show owners the same as `/.pillars/mine`, for any network. It is a folder of
+plain files: it has no accounts, keeps nothing about anyone and loads nothing from elsewhere.
+Every visitor enters the sign-in address of their own network, and that network signs them in
+with its own provider. pilrs.org/my/ is one copy. To publish your own:
+
+```sh
+tar -xzf my-pillars-site.tar.gz -C public/my                # from the release; or scripts/site.sh public/my
+node-relay serve ... --site https://pillars.example.com/my/   # off unless you name a website
+```
+
+Repeat `--site` for more than one; in the Helm chart it is `pages.login.sites`. You can send
+people `https://pillars.example.com/my/#network=login.share.example`, which fills in the address.
+
+- The provider needs no change. It knows only the relay's return address, never the website.
+- The website gets a code that works once, for a minute, and only for the page that asked (PKCE).
+  It swaps the code for a session of 12 hours, which ends with the browser tab. The provider's
+  tokens stay in the relay.
+- A session works at one network, from one website. It can do what `/.pillars/mine` can, and
+  nothing more.
+- Whoever can change the files of a website you name can act for the people who sign in there.
+  Name only websites you trust, or publish your own copy.
 
 ## Open a page to everyone
 
@@ -309,6 +337,8 @@ Keycloak or Dex, on as many as five browsers.
 3. Fill in the email address in the console, or use
    `node-relay invite-visitor --node alice-mac --share web --name "Li Lei" --email li.lei@example.com`.
 
+- The relay reads the address from the ID token or, where that has none, from the userinfo
+  endpoint. Access is given to the address, whoever holds it at the provider.
 - The provider must state that the address is verified (`email_verified: true`). Some
   providers leave this out by default; those accounts are refused.
 - A sign-in lasts 12 hours. Disabling an account at the provider therefore takes effect

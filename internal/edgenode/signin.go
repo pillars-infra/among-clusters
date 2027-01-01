@@ -119,6 +119,8 @@ func (n *Node) finishSignIn(ctx context.Context, network string, query url.Value
 	switch {
 	case query.Get("error") == loginUnchecked:
 		return "", "", errUnverified
+	case query.Get("error") == loginTaken:
+		return "", "", errAccountTaken
 	case query.Get("code") == "":
 		return "", "", errors.New("the sign-in did not finish; try again")
 	}

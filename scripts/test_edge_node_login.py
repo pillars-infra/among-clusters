@@ -6,7 +6,8 @@ import yaml
 objects = {doc["kind"]: doc for doc in yaml.safe_load_all(open(sys.argv[1])) if doc}
 relay = objects["Deployment"]["spec"]["template"]["spec"]["containers"][0]
 for arg in ("--login-issuer=https://idp.example", "--login-client-id=a",
-            "--login-backup-issuer=https://backup.example/auth/v1", "--login-backup-client-id=b"):
+            "--login-backup-issuer=https://backup.example/auth/v1", "--login-backup-client-id=b",
+            "--account-computers=3", "--site=https://site.example/my/"):
     assert arg in relay["args"], arg
 secrets = {env["name"]: env["valueFrom"]["secretKeyRef"] for env in relay["env"]}
 assert secrets == {"NODE_RELAY_LOGIN_SECRET": {"name": "login", "key": "login"},

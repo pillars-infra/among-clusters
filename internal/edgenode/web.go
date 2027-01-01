@@ -92,6 +92,7 @@ const (
 type signin struct {
 	name    string
 	expires time.Time
+	site    string // the website that holds this session; empty for a browser's cookie
 }
 
 // signins turns one-time links into browser sessions. Both live in memory, so a
@@ -124,7 +125,7 @@ func (s *signins) link(name string) (secret string, expires time.Time) {
 	s.pruneLocked()
 	secret, hash := newSecret()
 	expires = s.now().Add(signinLinkLifetime)
-	s.links[string(hash)] = signin{name, expires}
+	s.links[string(hash)] = signin{name: name, expires: expires}
 	return secret, expires
 }
 
@@ -152,7 +153,7 @@ func (s *signins) begin(w http.ResponseWriter, name string, secure bool) {
 
 func (s *signins) beginLocked(w http.ResponseWriter, name string, secure bool) {
 	session, hash := newSecret()
-	s.sessions[string(hash)] = signin{name, s.now().Add(signinSessionLifetime)}
+	s.sessions[string(hash)] = signin{name: name, expires: s.now().Add(signinSessionLifetime)}
 	s.setCookie(w, session, int(signinSessionLifetime/time.Second), secure)
 }
 
@@ -170,7 +171,7 @@ func (s *signins) who(request *http.Request) (string, bool) {
 	defer s.mu.Unlock()
 	s.pruneLocked()
 	item, ok := s.sessions[string(hashSecret(cookie.Value))]
-	return item.name, ok
+	return item.name, ok && item.site == ""
 }
 
 func (s *signins) signOut(w http.ResponseWriter, request *http.Request, secure bool) {

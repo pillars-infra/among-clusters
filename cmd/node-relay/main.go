@@ -140,6 +140,8 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	backupIssuer := flags.String("login-backup-issuer", "", "second provider, used while the first does not answer; empty is off")
 	backupClientID := flags.String("login-backup-client-id", "", "client ID at the second provider; its secret comes from NODE_RELAY_LOGIN_BACKUP_SECRET")
 	accountComputers := flags.Int("account-computers", 0, "computers anyone who signs in at --login-issuer may connect without an invitation; 0 is off")
+	var sites list
+	flags.Var(&sites, "site", "page of a website where those people may see their computers too, such as https://pilrs.org/my/; repeat for more")
 	notifyLanguage := flags.String("notify-language", "en", "language of notifications: en or zh")
 	publishHost := flags.String("publish-host", "127.0.0.1", "address approved services listen on")
 	from := flags.Int("publish-from", 20000, "first port for approved services")
@@ -155,7 +157,7 @@ func serve(ctx context.Context, flags *flag.FlagSet, state *string, args []strin
 	relay, err := edgenode.NewRelay(edgenode.RelayConfig{Directory: *state, TrustDomain: *trust, Listen: *listen, Endpoints: endpoints, Fallback: *fallback,
 		Login:            edgenode.LoginConfig{Issuer: *issuer, ClientID: *clientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_SECRET")},
 		LoginBackup:      edgenode.LoginConfig{Issuer: *backupIssuer, ClientID: *backupClientID, ClientSecret: os.Getenv("NODE_RELAY_LOGIN_BACKUP_SECRET")},
-		AccountComputers: *accountComputers, NetworkFile: *networkFile,
+		AccountComputers: *accountComputers, Sites: sites, NetworkFile: *networkFile,
 		NotifyURL: os.Getenv("NODE_RELAY_NOTIFY_URL"), NotifyLanguage: *notifyLanguage,
 		PublishHost: *publishHost, PublishFrom: *from, PublishTo: *to,
 		Console: *console, ConsoleURL: *consoleURL, Visitors: *visitors, VisitorsURL: *visitorsURL, Log: slog.New(slog.NewJSONHandler(os.Stdout, nil))})

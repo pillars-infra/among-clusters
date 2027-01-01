@@ -46,6 +46,7 @@ var (
 	errAccountBlocked = errors.New("this account may not connect computers")
 	errAccountFull    = errors.New("no more computers can be connected right now; try again later")
 	errUnverified     = errors.New("the email address of this account is not verified; verify it, then sign in again")
+	errAccountTaken   = errors.New("this email address belongs to another account here; ask the network operator")
 	errAccountsOnly   = errors.New("only a computer connected with an account can do this; ask the network operator")
 
 	connectChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -58,13 +59,16 @@ var (
 type connectRequest struct {
 	Challenge, State, System string
 	Port                     int
-	App                      bool `json:",omitempty"` // the owner's phone: it sees the computers and is not one
+	App                      bool   `json:",omitempty"` // the owner's phone: it sees the computers and is not one
+	Site                     string `json:",omitempty"` // the address of a website that does the same
+	Network                  string `json:",omitempty"` // this relay, as that website knows it
 }
 
 // connectGrant is a finished sign-in that waits for the program to pick it up.
 type connectGrant struct {
 	account, challenge, system string
 	app                        bool
+	site                       string
 	expires                    time.Time
 }
 
@@ -81,7 +85,15 @@ func (r *Relay) serveConnect(w http.ResponseWriter, request *http.Request) {
 	port, _ := strconv.Atoi(query.Get("port"))
 	asked := connectRequest{Challenge: query.Get("challenge"), State: query.Get("state"), System: connectSystems[query.Get("system")], Port: port}
 	asked.App = request.URL.Path == mineApp
-	if (!asked.App && (port < 1024 || port > 65535)) || !connectChallenge.MatchString(asked.Challenge) || !connectState.MatchString(asked.State) {
+	if request.URL.Path == mineSite {
+		// Only an address the operator wrote down, letter for letter.
+		if asked.Site = query.Get("site"); !slices.Contains(r.config.Sites, asked.Site) {
+			explain(w, request, http.StatusForbidden, "connect-failed")
+			return
+		}
+		asked.Network = r.visitorScheme + "://" + loginHost + "." + r.visitorSuffix
+	}
+	if (!asked.App && asked.Site == "" && (port < 1024 || port > 65535)) || !connectChallenge.MatchString(asked.Challenge) || !connectState.MatchString(asked.State) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
 		return
 	}
@@ -97,7 +109,14 @@ func (c *connectRequest) answer(w http.ResponseWriter, name, value string) {
 	if c.App {
 		target = appReturn
 	}
-	gateRedirect(w, target+"?"+url.Values{"state": {c.State}, name: {value}}.Encode())
+	separator := "?"
+	values := url.Values{"state": {c.State}, name: {value}}
+	if c.Site != "" {
+		target, separator = c.Site, "#" // browsers do not send this part to the website's server
+		// Says who answers, so that no other network can pass this answer off as its own.
+		values.Set("network", c.Network)
+	}
+	gateRedirect(w, target+separator+values.Encode())
 }
 
 func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
@@ -105,6 +124,9 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 	started := r.takeAttempt(w, request)
 	if (started.Connect == nil && started.Device == "" && !started.Mine) || !started.matches(query.Get("state")) || started.Backup != (request.URL.Path == gatePrefix+backupCallback) {
 		explain(w, request, http.StatusBadRequest, "connect-failed")
+		return
+	}
+	if r.askAgain(w, connectHost, started, query) {
 		return
 	}
 	login := r.login
@@ -123,13 +145,21 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 		started.Connect.answer(w, "error", loginFailed)
 		return
 	}
-	email, verified, err := login.redeem(request.Context(), query.Get("code"), started)
+	who, err := login.redeem(request.Context(), query.Get("code"), started)
+	email, verified := who.email, who.verified
+	if err == nil && verified {
+		email, err = r.store.accountOf(who)
+	}
+	problem := loginFailed
+	if errors.Is(err, errAccountTaken) {
+		problem = loginTaken
+	}
 	if started.Mine {
-		r.finishMine(w, email, verified, err)
+		r.finishMine(w, email, verified, problem, err)
 		return
 	}
 	if started.Device != "" {
-		state := loginFailed
+		state := problem
 		if err != nil {
 			r.config.Log.Warn("an account sign-in failed", "error", err)
 		} else {
@@ -141,7 +171,7 @@ func (r *Relay) finishConnect(w http.ResponseWriter, request *http.Request) {
 	switch {
 	case err != nil:
 		r.config.Log.Warn("an account sign-in failed", "error", err)
-		started.Connect.answer(w, "error", loginFailed)
+		started.Connect.answer(w, "error", problem)
 	case !verified:
 		started.Connect.answer(w, "error", loginUnchecked)
 	default:
@@ -156,32 +186,32 @@ func (r *Relay) keepConnect(account string, asked connectRequest) string {
 	defer r.connectMu.Unlock()
 	maps.DeleteFunc(r.connects, func(_ string, c connectGrant) bool { return !now.Before(c.expires) })
 	if len(r.connects) < maxConnects { // otherwise the code is simply not accepted
-		r.connects[string(hash)] = connectGrant{account, asked.Challenge, asked.System, asked.App, now.Add(connectLifetime)}
+		r.connects[string(hash)] = connectGrant{account, asked.Challenge, asked.System, asked.App, asked.Site, now.Add(connectLifetime)}
 	}
 	return code
 }
 
 // serveConnectCode swaps the code for an invitation.
 func (r *Relay) serveConnectCode(w http.ResponseWriter, request *http.Request) {
-	if granted, ok := r.takeConnect(w, request, false); ok {
+	if granted, ok := r.takeConnect(w, request, connectRequest{}); ok {
 		r.replyInvitation(w, granted.account, granted.system)
 	}
 }
 
 // serveAppCode swaps the code for the same session a browser gets.
 func (r *Relay) serveAppCode(w http.ResponseWriter, request *http.Request) {
-	if granted, ok := r.takeConnect(w, request, true); ok {
+	if granted, ok := r.takeConnect(w, request, connectRequest{App: true}); ok {
 		r.owners.begin(w, granted.account, r.visitorScheme == "https")
 		reply(w, http.StatusOK, map[string]string{"account": granted.account})
 	}
 }
 
 // takeConnect spends a code. Only programs call it, and only the one that knows
-// the verifier behind the challenge gets an answer. A code for a phone never
-// connects a computer, nor the other way round.
-func (r *Relay) takeConnect(w http.ResponseWriter, request *http.Request, app bool) (connectGrant, bool) {
+// the verifier behind the challenge gets an answer. A code for one kind of
+// program is worth nothing to another.
+func (r *Relay) takeConnect(w http.ResponseWriter, request *http.Request, by connectRequest) (connectGrant, bool) {
 	var input struct{ Code, Verifier string }
-	if !r.accountsOpen(request) || request.Header.Get("Origin") != "" || !readBody(w, request, &input) {
+	if !r.accountsOpen(request) || request.Header.Get("Origin") != siteOrigin(by.Site) || !readBody(w, request, &input) {
 		replyError(w, http.StatusBadRequest, errors.New("bad request"))
 		return connectGrant{}, false
 	}
@@ -191,7 +221,7 @@ func (r *Relay) takeConnect(w http.ResponseWriter, request *http.Request, app bo
 	delete(r.connects, key)
 	r.connectMu.Unlock()
 	challenge := sha256.Sum256([]byte(input.Verifier))
-	if !ok || granted.app != app || !r.config.now().Before(granted.expires) || granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
+	if !ok || granted.app != by.App || granted.site != by.Site || !r.config.now().Before(granted.expires) || granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
 		replyError(w, http.StatusForbidden, errors.New("the sign-in expired; try again"))
 		return connectGrant{}, false
 	}
@@ -279,7 +309,9 @@ func (s *store) block(account string, blocked bool) ([]string, error) {
 		s.state.Blocked = map[string]bool{}
 	}
 	var names []string
-	if delete(s.state.Blocked, account); blocked {
+	if delete(s.state.Blocked, account); !blocked {
+		delete(s.state.Owners, account) // whoever has the address now may have the account
+	} else {
 		s.state.Blocked[account] = true
 		for name, node := range s.state.Nodes {
 			if node.Account == account {

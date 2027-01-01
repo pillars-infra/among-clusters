@@ -78,11 +78,16 @@ func (r *Relay) myComputers(account string) []MyComputer {
 // is what keeps them out.
 func (r *Relay) serveMine(w http.ResponseWriter, request *http.Request) {
 	var input mineInput
-	if !r.accountsOpen(request) || !sameOrigin(request, r.visitorScheme) || !readBody(w, request, &input) {
+	site := r.allowSite(w, request)
+	if !r.accountsOpen(request) || (site == "" && !sameOrigin(request, r.visitorScheme)) || !readBody(w, request, &input) {
 		replyError(w, http.StatusBadRequest, errors.New("bad request"))
 		return
 	}
 	action := request.PathValue("action")
+	if site != "" {
+		r.serveSiteAction(w, request, site, action, input)
+		return
+	}
 	switch action {
 	case "login":
 		address, ok := r.loginAddress(w, connectHost, attempt{Mine: true}, url.Values{"switch": {""}})
@@ -102,6 +107,11 @@ func (r *Relay) serveMine(w http.ResponseWriter, request *http.Request) {
 		replyError(w, http.StatusUnauthorized, errors.New("sign in first"))
 		return
 	}
+	r.answerOwner(w, account, action, input)
+}
+
+// answerOwner does what somebody who has signed in asks.
+func (r *Relay) answerOwner(w http.ResponseWriter, account, action string, input mineInput) {
 	if action == "state" {
 		reply(w, http.StatusOK, map[string]any{"account": account, "limit": r.config.AccountComputers, "computers": r.myComputers(account)})
 		return
@@ -145,11 +155,11 @@ func (r *Relay) answerMine(account, action string, input mineInput) (*VisitorLin
 }
 
 // finishMine keeps the person signed in on this browser.
-func (r *Relay) finishMine(w http.ResponseWriter, email string, verified bool, err error) {
+func (r *Relay) finishMine(w http.ResponseWriter, email string, verified bool, problem string, err error) {
 	switch {
 	case err != nil:
 		r.config.Log.Warn("an owner's sign-in failed", "error", err)
-		servePageState(w, http.StatusOK, "mine.html", loginFailed)
+		servePageState(w, http.StatusOK, "mine.html", problem)
 	case !verified:
 		servePageState(w, http.StatusOK, "mine.html", loginUnchecked)
 	default:

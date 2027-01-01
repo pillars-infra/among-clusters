@@ -91,6 +91,10 @@ func (r *Relay) GateHandler() http.Handler {
 	}
 	mux.HandleFunc("GET "+mineApp, r.serveConnect)
 	mux.HandleFunc("POST "+mineApp, r.serveAppCode)
+	mux.HandleFunc("GET "+mineSite, r.serveConnect)
+	mux.HandleFunc("POST "+mineSite, r.serveSiteCode)
+	mux.HandleFunc("GET "+minePage+"/about", r.serveAbout)
+	mux.HandleFunc("OPTIONS "+minePage+"/{action}", r.serveSitePreflight)
 	mux.HandleFunc("POST "+minePage+"/{action}", r.serveMine)
 	mux.HandleFunc("POST "+gatePrefix+"device", r.serveDeviceStart)
 	mux.HandleFunc("POST "+gatePrefix+"device/poll", r.serveDevicePoll)

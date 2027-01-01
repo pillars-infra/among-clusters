@@ -28,13 +28,19 @@ type provider struct {
 	email    string
 	verified bool
 	nonce    string // overrides the requested nonce
+	subject  string // whose account it is; usually made from the address
+	issuer   string // what the token claims, if not the truth
+	plain    bool   // refuses to offer a choice of accounts
+	thin     bool   // gives the address only at the userinfo endpoint
+	stranger bool   // the userinfo endpoint describes somebody else
+	prompt   string // what the last sign-in asked for
 	codes    map[string]url.Values
 }
 
 func (p *provider) as(email string, verified bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.email, p.verified, p.nonce = email, verified, ""
+	p.email, p.verified, p.nonce, p.subject = email, verified, "", "person "+email
 }
 
 func startProvider(t *testing.T) *provider {
@@ -49,15 +55,34 @@ func startProvider(t *testing.T) *provider {
 	p := &provider{codes: map[string]url.Values{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": p.URL, "authorization_endpoint": p.URL + "/auth", "token_endpoint": p.URL + "/token", "jwks_uri": p.URL + "/keys",
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": p.URL, "authorization_endpoint": p.URL + "/auth", "token_endpoint": p.URL + "/token", "jwks_uri": p.URL + "/keys", "userinfo_endpoint": p.URL + "/me",
 			"id_token_signing_alg_values_supported": []string{"RS256"}})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "k", Algorithm: "RS256", Use: "sig"}}})
 	})
+	mux.HandleFunc("/me", func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		subject := p.subject
+		if p.stranger {
+			subject = "somebody else"
+		}
+		if r.Header.Get("Authorization") != "Bearer a" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"sub": subject, "email": p.email, "email_verified": p.verified})
+	})
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if p.plain && r.URL.Query().Get("prompt") == "select_account" {
+			http.Redirect(w, r, r.URL.Query().Get("redirect_uri")+"?"+url.Values{"error": {"invalid_request"}, "state": {r.URL.Query().Get("state")}}.Encode(), http.StatusFound)
+			return
+		}
+		p.prompt = r.URL.Query().Get("prompt")
 		code := rand.Text()
 		p.codes[code] = r.URL.Query()
 		http.Redirect(w, r, r.URL.Query().Get("redirect_uri")+"?"+url.Values{"code": {code}, "state": {r.URL.Query().Get("state")}}.Encode(), http.StatusFound)
@@ -79,8 +104,14 @@ func startProvider(t *testing.T) *provider {
 		if p.nonce != "" {
 			nonce = p.nonce
 		}
-		token, err := jwt.Signed(signer).Claims(map[string]any{"iss": p.URL, "aud": "pillars", "sub": "1", "nonce": nonce, "email": p.email, "email_verified": p.verified,
-			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}).Serialize()
+		claims := map[string]any{"iss": p.URL, "aud": "pillars", "sub": p.subject, "nonce": nonce, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}
+		if p.issuer != "" {
+			claims["iss"] = p.issuer
+		}
+		if !p.thin {
+			claims["email"], claims["email_verified"] = p.email, p.verified
+		}
+		token, err := jwt.Signed(signer).Claims(claims).Serialize()
 		if err != nil {
 			t.Error(err)
 		}

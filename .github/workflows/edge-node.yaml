@@ -46,6 +46,20 @@ jobs:
       - run: go build -o "$RUNNER_TEMP/" ./cmd/node ./cmd/node-relay
       - name: Run the real programs across a simulated home NAT
         run: sudo scripts/test-node-nat.sh "$RUNNER_TEMP/node" "$RUNNER_TEMP/node-relay"
+  # The website with two identity services, the real programs and a browser.
+  website:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25.x", cache: true}
+      - run: go build -o "$RUNNER_TEMP/" ./cmd/node ./cmd/node-relay
+      - run: echo "127.0.0.1 login.localhost" | sudo tee -a /etc/hosts
+      - working-directory: site/test
+        env: {BIN: "${{ runner.temp }}"}
+        run: npm ci --ignore-scripts && npm test
   windows-app:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -83,7 +97,7 @@ jobs:
         with: {name: windows-app-pictures, path: pictures, if-no-files-found: ignore}
   release:
     if: startsWith(github.ref, 'refs/tags/node-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    needs: [test, nat, windows-app-test]
+    needs: [test, nat, website, windows-app-test]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -120,6 +134,9 @@ jobs:
           for arch in amd64 arm64; do
             GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/node-relay-linux-$arch" ./cmd/node-relay
           done
+      # Websites publish these files as they are, by version and checksum.
+      - name: Package My Pillars for websites
+        run: scripts/site.sh "$RUNNER_TEMP/my" && tar --sort=name --owner=0 --group=0 --mtime=@0 -C "$RUNNER_TEMP/my" -czf dist/my-pillars-site.tar.gz .
       # The very file that was tested on Windows.
       - uses: actions/download-artifact@v4
         with: {name: windows-app, path: dist}
