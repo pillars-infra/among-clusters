@@ -158,6 +158,12 @@ jobs:
           sbom: true
       - uses: azure/setup-helm@v4
         with: {version: v3.16.4}
+      - name: Component file with the image just built
+        uses: pillars-infra/.github/component-bundle@e81144b1be00c35cae5416b7fd47619f5b590c9c
+        with:
+          declaration: delivery/edge-node.json
+          output: dist
+          images: relay=${{ env.IMAGE }}@${{ steps.relay.outputs.digest }}
       # The installation catalog accepts only what this manifest lists.
       - name: Package the chart and list what was released
         run: scripts/edge-node-release.sh "$VERSION" "$IMAGE" "${{ steps.relay.outputs.digest }}" "$GITHUB_SHA" dist

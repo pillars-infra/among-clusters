@@ -1,0 +1,16 @@
+name: Cut a release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New tag. v1.2.3 releases the charts, api-v1.2.3 the API, CLI and component files
+        required: true
+permissions:
+  contents: read
+jobs:
+  cut:
+    permissions: {contents: write, actions: write}
+    uses: pillars-infra/.github/.github/workflows/cut-release.yml@e81144b1be00c35cae5416b7fd47619f5b590c9c
+    with:
+      tag: ${{ inputs.tag }}
+      workflow: ${{ startsWith(inputs.tag, 'api-v') && 'infra-api-delivery.yaml' || 'release.yaml' }}
