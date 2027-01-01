@@ -71,7 +71,7 @@ func (r *Relay) serveAbout(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	reply(w, http.StatusOK, map[string]any{"pillars": 1, "site": slices.Contains(r.config.Sites, request.URL.Query().Get("site")), "provider": r.login.config.Issuer})
+	reply(w, http.StatusOK, map[string]any{"pillars": 1, "site": slices.Contains(r.config.Sites, request.URL.Query().Get("site")), "provider": r.login.config.Issuer, "providerSignOut": r.login.signOutPage()})
 }
 
 // serveSiteCode swaps the code for a session that only this website can use.

@@ -57,17 +57,18 @@
   const signedOut = () => {
     const [title, text] = { failed: [t("登录没有完成", "Sign-in did not finish"), t("请再试一次。", "Please try again.")], taken: [t("这个邮箱已经属于另一个账户", "This email address belongs to another account"), t("请联系网络管理员。", "Ask the network operator.")], unverified: [t("这个邮箱还没有验证", "This email address is not verified"), t("请先在账户里完成邮箱验证，再回来登录。", "Verify it in your account, then sign in again.")] }[site ? site.arrived() : arrived] ||
       [t("我的 Pillars", "My Pillars"), t("看看你的电脑在不在线、谁正在看，给别人发链接，或者随时停止访问。", "See whether your computers are online and who is viewing, send links, or stop access at any time.")];
-    return h("main", { className: "center" }, h("div", { className: "corner" }, Pillars.languageButton(() => view.redraw())), h("h1", {}, title), h("p", {}, text),
-      site ? site.chooser(() => view.redraw()) : [h("button", { type: "button", className: "main", "data-key": "signin", onclick: signIn }, t("用账户登录", "Sign in")),
+    return h("main", { className: "center" }, h("div", { className: "corner row" }, site && h("a", { href: site.home() }, t("返回网站", "Back to the website")), Pillars.languageButton(() => view.redraw())), h("h1", {}, title), h("p", {}, text),
+      site ? [site.farewell(), site.chooser(() => view.redraw())] : [h("button", { type: "button", className: "main", "data-key": "signin", onclick: signIn }, t("用账户登录", "Sign in")),
         h("a", { href: "/.pillars/device" }, t("输入电脑上显示的代码", "Enter a code shown on a computer"))]);
   };
   const draw = (state, problem) => {
-    if (problem?.status === 401) return root.replaceChildren(signedOut());
+    // state may still be the last one seen when somebody signs out.
+    if (problem?.status === 401 || (state && site && !site.network())) return root.replaceChildren(signedOut());
     if (!state) return root.replaceChildren(h("main", { className: "center" }, h("p", {}, problem ? Pillars.explain(problem) : t("正在读取…", "Loading…"))));
     const watching = state.computers.flatMap((computer) => computer.shares).flatMap((share) => share.people).filter((person) => person.state === "watching").length;
     root.replaceChildren(
-      h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, "Pillars"), h("span", { className: "row push" }, Pillars.languageButton(() => view.redraw()),
-        h("button", { type: "button", "data-key": "signout", onclick: async () => { arrived = ""; await call("signout").catch(() => {}); view.refresh(); } }, t("退出登录", "Sign out"))))),
+      h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, site ? h("a", { href: site.home() }, "Pillars") : "Pillars"), h("span", { className: "row push" }, Pillars.languageButton(() => view.redraw()),
+        h("button", { type: "button", "data-key": "signout", onclick: async () => { arrived = ""; await call("signout").catch(() => {}); await view.refresh(); view.redraw(); } }, t("退出登录", "Sign out"))))),
       h("main", { className: "page narrow" }, h("div", { className: "stack" },
         h("h1", {}, watching ? t(`${watching} 人正在看你分享的内容`, watching === 1 ? "1 person is viewing what you share" : `${watching} people are viewing what you share`) : t("现在没有人在看", "Nobody is viewing now")),
         h("p", { className: "quiet small" }, t(`${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · 已接入 ${state.computers.length} 台，最多 ${state.limit} 台`, `${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · ${state.computers.length} of ${state.limit} computers connected`)),
@@ -78,4 +79,9 @@
   };
   if (!site && location.pathname !== "/.pillars/mine") history.replaceState(null, "", "/.pillars/mine");
   view = Pillars.watch(root, () => call("state"), draw, 5000);
+  // Take the computers off the screen at once, not at the next answer.
+  site?.watch((session) => {
+    if (!session) { for (const box of document.querySelectorAll("dialog")) box.close(); view.redraw(); }
+    view.refresh();
+  });
 }
