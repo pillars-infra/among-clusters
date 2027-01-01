@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
@@ -82,14 +82,15 @@ test('one website, any identity service, only your own computers', async (t) => 
   t.after(() => { running.reverse().forEach((stop) => stop()); rmSync(work, { recursive: true, force: true }); });
   const website = 'http://localhost:4190/my/', requests = [];
   execFileSync(join(root, 'scripts/site.sh'), [join(work, 'site/my')]);
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+  const pages = new Map(readdirSync(join(work, 'site/my')).map((name) => [`/my/${name}`, { type: types[extname(name)], body: readFileSync(join(work, 'site/my', name)) }]));
+  pages.set('/my/', pages.get('/my/index.html'));
   await listen((request, response) => {
     requests.push(request.url);
-    const file = join(work, 'site', request.url.endsWith('/') ? `${request.url}index.html` : request.url.split('?')[0]);
-    try {
-      const body = readFileSync(file);
-      response.setHeader('Content-Type', { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[extname(file)]);
-      response.end(body);
-    } catch { response.writeHead(404).end(); }
+    const page = pages.get(request.url.split('?')[0]);
+    if (!page) return response.writeHead(404).end();
+    response.setHeader('Content-Type', page.type);
+    response.end(page.body);
   }, 4190);
   await identityService(4191, 'http://login.localhost:4181/.pillars/callback', { ann: 'ann@example.com', bob: 'bob@example.com' }, false);
   // The same email address at another service is another person.
