@@ -87,6 +87,9 @@ test('one website, any identity service, only your own computers', async (t) => 
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
   const pages = new Map(readdirSync(join(work, 'site/my')).map((name) => [`/my/${name}`, { type: types[extname(name)], body: readFileSync(join(work, 'site/my', name)) }]));
   pages.set('/my/', pages.get('/my/index.html'));
+  // The same page, published by somebody who offers the first network.
+  const offer = pages.get('/my/').body.toString().replace('name="pillars-network" content=""', 'name="pillars-network" content="http://login.localhost:4181"').replace('name="pillars-download" content=""', 'name="pillars-download" content="/download"');
+  pages.set('/offer/', { type: 'text/html', body: offer.replaceAll(/(src|href)="(?=[a-z]+\.)/g, '$1="/my/') });
   // Any other page of the same website: it only loads session.js.
   pages.set('/news', { type: 'text/html', body: '<!doctype html><p id="who"></p><button>Leave</button><script src="/my/session.js"></script><script>const show = (s) => { who.textContent = s ? s.account : "nobody"; }; PillarsSession.ready.then(() => show(PillarsSession.get())); PillarsSession.watch(show); document.querySelector("button").onclick = async () => { window.left = await PillarsSession.signOut(); };</script>' });
   await listen((request, response) => {
@@ -96,11 +99,11 @@ test('one website, any identity service, only your own computers', async (t) => 
     response.setHeader('Content-Type', page.type);
     response.end(page.body);
   }, 4190);
-  await identityService(4191, 'http://login.localhost:4181/.pillars/callback', { ann: 'ann@example.com', bob: 'bob@example.com' }, false);
+  await identityService(4191, 'http://login.localhost:4181/.pillars/callback', { ann: 'ann@example.com', bob: 'bob@example.com', eve: 'eve@example.com' }, false);
   // The same email address at another service is another person.
   await identityService(4192, 'http://login.localhost:4182/.pillars/callback', { mallory: 'ann@example.com' }, true);
-  const first = await network('first', { edge: 4171, pages: 4181 }, 'http://localhost:4191', ['--site', website]);
-  const second = await network('second', { edge: 4172, pages: 4182 }, 'http://localhost:4192', ['--site', website]);
+  const first = await network('first', { edge: 4171, pages: 4181 }, 'http://localhost:4191', ['--site', website, '--site', 'http://localhost:4190/offer/']);
+  const second = await network('second', { edge: 4172, pages: 4182 }, 'http://localhost:4192', ['--site', website, '--site', 'http://localhost:4190/offer/']);
   const closed = await network('closed', { edge: 4173, pages: 4183 }, 'http://localhost:4191', []);
 
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
@@ -135,7 +138,7 @@ test('one website, any identity service, only your own computers', async (t) => 
   await seen(await signIn(second, 'mallory'), otherComputer, [annsComputer, bobsComputer]);
 
   await t.test('the website learns nothing and keeps nothing', async () => {
-    assert.ok(requests.every((url) => /^\/(news|my\/([a-z]+\.(js|css)(\?v=\d+)?)?)$/.test(url)), requests.join());
+    assert.ok(requests.every((url) => /^\/(news|offer\/|my\/([a-z]+\.(js|css)(\?v=\d+)?)?)$/.test(url)), requests.join());
     // Cookies do not tell ports apart: names with _ belong to the identity service.
     assert.deepEqual((await ann.context().cookies(website)).filter(({ name }) => !name.startsWith('_')), []);
     assert.deepEqual(await ann.evaluate(() => Object.keys(localStorage).sort()), ['pillars-language', 'pillars-network']);
@@ -173,6 +176,40 @@ test('one website, any identity service, only your own computers', async (t) => 
     assert.equal(await page.getByLabel('Sign-in address of your network').inputValue(), closed);
     await page.getByRole('button', { name: 'Sign in with this network' }).click();
     await page.getByText(`--site ${website}`).waitFor();
+  });
+
+  await t.test('a website can offer a network, and people with one of their own still use that', async () => {
+    const offerPage = 'http://localhost:4190/offer/';
+    const page = await (await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 900, height: 760 } })).newPage();
+    page.on('pageerror', (error) => assert.fail(error));
+    await page.goto(offerPage);
+    const address = page.getByLabel('Sign-in address of your network');
+    await page.getByRole('button', { name: 'Sign in to the public network' }).waitFor();
+    assert.equal(await address.isVisible(), false);
+    if (shots) await page.screenshot({ path: join(shots, 'offer.png') });
+    await page.getByRole('button', { name: 'Sign in to the public network' }).click();
+    await authenticate(page, 'eve');
+    await page.waitForURL(offerPage);
+    // Somebody new learns what to do next.
+    await page.getByRole('heading', { name: 'Connect your first computer' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Download' }).getAttribute('href'), '/download');
+    await page.getByText('(eve@example.com)').waitFor();
+    if (shots) await page.screenshot({ path: join(shots, 'first-computer.png') });
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign in to the public network' }).waitFor();
+    assert.equal(await address.isVisible(), false);
+    await page.getByText('Use my own network').click();
+    if (shots) await page.screenshot({ path: join(shots, 'own.png') });
+    await address.fill(closed);
+    await page.getByRole('button', { name: 'Sign in with this network' }).click();
+    await page.getByText('does not allow this website yet').waitFor();
+    assert.equal(await address.inputValue(), closed);
+    // A link with an address opens the part it is for.
+    await page.goto('about:blank');
+    await page.goto(`${offerPage}#network=${encodeURIComponent(second)}`);
+    assert.equal(await address.inputValue(), second);
+    await page.getByRole('button', { name: 'Sign in with this network' }).click();
+    await page.waitForURL('http://localhost:4192/**');
   });
 
   const nobody = async (page) => {

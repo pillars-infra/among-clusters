@@ -251,7 +251,7 @@ the provider.
 A website can show owners the same as `/.pillars/mine`, for any network. It is a folder of
 plain files: it has no accounts, keeps nothing about anyone and loads nothing from elsewhere.
 Every visitor enters the sign-in address of their own network, and that network signs them in
-with its own provider. pilrs.org/my/ is one copy. To publish your own:
+with its own provider. A website can also offer one network to people who have none. pilrs.org/my/ is one copy. To publish your own:
 
 ```sh
 tar -xzf my-pillars-site.tar.gz -C public/my                # from the release; or scripts/site.sh public/my
@@ -260,6 +260,15 @@ node-relay serve ... --site https://pillars.example.com/my/   # off unless you n
 
 Repeat `--site` for more than one; in the Helm chart it is `pages.login.sites`. You can send
 people `https://pillars.example.com/my/#network=login.share.example`, which fills in the address.
+
+To offer a network, write its sign-in address into `index.html`. Signing in there becomes the
+first button, and "Use my own network" stays below it. The second line, also optional, tells
+people without a computer where your website keeps the programs:
+
+```html
+<meta name="pillars-network" content="https://login.share.example">
+<meta name="pillars-download" content="/download">
+```
 
 - The provider needs no change. It knows only the relay's return address, never the website.
 - The website gets a code that works once, for a minute, and only for the page that asked (PKCE).

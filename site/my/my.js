@@ -13,7 +13,6 @@
   const told = (zh, en, status) => Object.assign(new Error(t(zh, en)), { status });
 
   let arrived = "", problem = "", busy = false, ended = null;
-  let typed = read(localStorage, "pillars-network") || "";
 
   const addressOf = (text) => {
     try {
@@ -23,6 +22,11 @@
     } catch { /* not an address */ }
     return "";
   };
+  // What the website offers to people without a network of their own; empty for nothing.
+  const offered = (name) => document.querySelector(`meta[name="pillars-${name}"]`)?.content.trim() || "";
+  const shared = addressOf(offered("network"));
+  const last = read(localStorage, "pillars-network") || "";
+  let typed = shared && last === shared ? "" : last, own = !shared || !!typed;
   const ask = async (network, path, body, bearer) => {
     const response = await fetch(`${network}/.pillars/mine/${path}`, { method: "POST", credentials: "omit", cache: "no-store",
       headers: { "Content-Type": "application/json", ...(bearer && { Authorization: `Bearer ${bearer}` }) }, body: JSON.stringify(body || {}) });
@@ -38,7 +42,10 @@
     const answer = new URLSearchParams(location.hash.slice(1)), started = read(sessionStorage, "pillars-attempt");
     if (location.hash) history.replaceState(null, "", location.pathname);
     // An operator can hand out this page's address with theirs filled in.
-    if (answer.has("network") && !answer.has("state")) typed = answer.get("network");
+    if (answer.has("network") && !answer.has("state")) {
+      typed = shared && addressOf(answer.get("network")) === shared ? "" : answer.get("network");
+      own = !shared || !!typed;
+    }
     // The pages of the website say which language they are in and where to return to.
     if (answer.has("lang")) Pillars.setLanguage(answer.get("lang").startsWith("zh") ? "zh" : "en");
     if (/^\/(?![/\\])/.test(answer.get("home") || "")) write(sessionStorage, "pillars-home", answer.get("home"));
@@ -57,8 +64,8 @@
   };
   const ready = finish().then(() => PillarsSession.ready);
 
-  const signIn = async () => {
-    const network = addressOf(typed);
+  const signIn = async (address) => {
+    const network = addressOf(address);
     if (!network) throw told("请填写网络的登录地址，例如 login.share.example.com。", "Enter the sign-in address of your network, such as login.share.example.com.");
     let about;
     try {
@@ -103,21 +110,34 @@
       ended.provider?.name && h("p", { className: "small" }, t(`你在 ${ended.provider.name} 的登录没有变。`, `You may still be signed in at ${ended.provider.name}. `),
         ended.provider.signOut ? h("a", { href: ended.provider.signOut, rel: "noreferrer" }, t("也从那里退出", "Sign out there too")) :
           t("它没有提供退出地址，如需退出请到它的网站操作。", "It names no sign-out page, so sign out on its own website if you want to."))),
-    chooser: (redraw) => h("form", { className: "stack", onsubmit: async (event) => {
-      event.preventDefault();
-      if (busy) return;
-      busy = true;
-      problem = "";
-      ended = null;
-      redraw();
-      try { await signIn(); } catch (error) { problem = error.message; }
-      busy = false;
-      redraw();
-    } },
-      h("label", {}, t("你的网络的登录地址", "Sign-in address of your network"),
-        h("input", { type: "text", name: "network", "data-key": "network", value: typed, required: true, inputMode: "url", autocomplete: "url", autocapitalize: "none", spellcheck: false, placeholder: "login.share.example.com", oninput: (event) => { typed = event.target.value; } })),
-      problem && h("p", { className: "note warn", role: "alert" }, problem),
-      h("button", { type: "submit", className: "main", disabled: busy }, busy ? t("正在连接…", "Connecting…") : t("用这个网络的账户登录", "Sign in with this network")),
-      h("p", { className: "quiet small" }, t("用哪家身份服务由你的网络决定。这个网站只是静态文件，不保存你的账户、密码或数据。", "Your network decides which identity service you sign in with. This website is only files and keeps none of your account, password or data."))),
+    // download is where this website keeps the programs for computers.
+    download: () => offered("download"),
+    chooser: (redraw) => {
+      const start = (from) => async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        busy = from;
+        problem = "";
+        ended = null;
+        redraw();
+        try { await signIn(from === "shared" ? shared : typed); } catch (error) { problem = error.message; }
+        busy = false;
+        redraw();
+      };
+      const told = problem && h("p", { className: "note warn", role: "alert" }, problem);
+      const form = h("form", { className: "stack", onsubmit: start("own") },
+        h("p", { className: "small" }, t("适合自己或公司架设了 Pillars 网络的人。地址由架设网络的人提供，登录时用的也是那个网络自己的账户。", "For people whose company, or who themselves, run a Pillars network. Whoever runs it gives you the address, and you sign in with the account you have there."),
+          " ", h("a", { href: "https://github.com/pillars-infra/among-clusters/blob/main/docs/edge-node.md", rel: "noreferrer" }, t("怎么架设一个", "How to run one"))),
+        h("label", {}, t("你的网络的登录地址", "Sign-in address of your network"),
+          h("input", { type: "text", name: "network", "data-key": "network", value: typed, required: true, inputMode: "url", autocomplete: "url", autocapitalize: "none", spellcheck: false, placeholder: "login.share.example.com", oninput: (event) => { typed = event.target.value; } })),
+        h("button", { type: "submit", className: shared ? "" : "main", disabled: !!busy }, busy === "own" ? t("正在连接…", "Connecting…") : t("用这个网络的账户登录", "Sign in with this network")));
+      const promise = h("p", { className: "quiet small" }, t("这个网站只是静态文件，不保存你的账户、密码或数据。", "This website is only files and keeps none of your account, password or data."));
+      if (!shared) return h("div", { className: "stack" }, told, form, promise);
+      const more = h("details", { open: own, ontoggle: (event) => { own = event.target.open; } }, h("summary", { "data-key": "own" }, t("使用我自己的网络", "Use my own network")), form);
+      return h("div", { className: "stack" }, told,
+        h("button", { type: "button", className: "main", "data-key": "shared", disabled: !!busy, onclick: start("shared") }, busy === "shared" ? t("正在连接…", "Connecting…") : t("登录公共网络", "Sign in to the public network")),
+        h("p", { className: "small" }, t(`不需要自己架设任何东西。公共网络（${new URL(shared).host}）由本网站提供，登录后只能看到你自己的电脑。`, `Nothing to set up. This website offers the public network (${new URL(shared).host}), and you see only your own computers there.`)),
+        more, promise);
+    },
   };
 }
