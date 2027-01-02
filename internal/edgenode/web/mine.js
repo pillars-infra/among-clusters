@@ -69,11 +69,15 @@
     const head = h("header", { className: "band" }, h("div", { className: "inner" }, h("strong", {}, site ? h("a", { href: site.home() }, "Pillars") : "Pillars"), h("span", { className: "row push" }, Pillars.languageButton(() => view.redraw()),
         h("button", { type: "button", "data-key": "signout", onclick: async () => { arrived = ""; await call("signout").catch(() => {}); await view.refresh(); view.redraw(); } }, t("退出登录", "Sign out")))));
     const body = h("main", { className: "page narrow" }, h("div", { className: "stack" },
-        h("h1", {}, watching ? t(`${watching} 人正在看你分享的内容`, watching === 1 ? "1 person is viewing what you share" : `${watching} people are viewing what you share`) : t("现在没有人在看", "Nobody is viewing now")),
+        h("h1", {}, watching ? t(`${watching} 人正在看你分享的内容`, watching === 1 ? "1 person is viewing what you share" : `${watching} people are viewing what you share`) :
+          state.computers.length ? t("现在没有人在看", "Nobody is viewing now") : t("已登录，还没有电脑", "You are signed in, with no computers yet")),
         h("p", { className: "quiet small" }, t(`${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · 已接入 ${state.computers.length} 台，最多 ${state.limit} 台`, `${state.account}${site ? ` · ${new URL(site.network()).host}` : ""} · ${state.computers.length} of ${state.limit} computers connected`)),
         problem && h("p", { className: "note warn", role: "alert" }, t("暂时连不上，下面可能不是最新情况。", "Cannot reach the network. What you see may be out of date.")),
         state.computers.map(computerView),
-        !state.computers.length && h("div", { className: "empty" }, h("p", {}, t("还没有接入电脑。在电脑上安装 Pillars，用同一个账户登录，它就会出现在这里。", "No computers yet. Install Pillars on a computer and sign in with the same account, and it appears here."))),
+        !state.computers.length && h("div", { className: "empty" }, h("h2", {}, t("接入第一台电脑", "Connect your first computer")),
+          h("ol", {}, h("li", {}, t("在要分享内容的电脑上安装 Pillars。", "Install Pillars on the computer you want to share from."), site?.download() && [" ", h("a", { href: site.download() }, t("下载", "Download"))]),
+            h("li", {}, t(`打开它，用同一个账户（${state.account}）登录。`, `Open it and sign in with the same account (${state.account}).`)),
+            h("li", {}, t("选择要分享的网页服务。电脑会自动出现在这里。", "Choose the web page to share. The computer appears here by itself.")))),
         h("a", { href: `${site ? site.network() : ""}/.pillars/device` }, t("输入电脑上显示的代码", "Enter a code shown on a computer"))));
     if (site?.stage.isConnected) { root.firstChild.replaceWith(head); root.lastChild.replaceWith(body); } else root.replaceChildren(...[head, site?.stage, body].filter(Boolean));
   };
